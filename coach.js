@@ -30,9 +30,20 @@ export function getClassificationLabel(cls) {
  */
 export function buildOfflineCoachComment(moveData) {
   if (!moveData || !moveData.classification) {
+    if (moveData && moveData.ply > 0 && moveData.san) {
+      const moveLabel = moveData.moveNumber
+        ? (moveData.color === "b"
+            ? `${moveData.moveNumber}...${moveData.san}`
+            : `${moveData.moveNumber}. ${moveData.san}`)
+        : moveData.san;
+      return {
+        headline: `Ход ${moveLabel}`,
+        text: "Анализ ещё не запущен. Открой «Отчёт» и нажми «Анализ», чтобы увидеть оценку и разбор ошибок.",
+      };
+    }
     return {
       headline: "Начальная позиция",
-      text: "Листай ходы кнопкой «Далее» или кликни по резкому провалу на графике оценки.",
+      text: "Листай ходы кнопкой «Далее» или открой «Отчёт» и нажми «Анализ».",
     };
   }
 

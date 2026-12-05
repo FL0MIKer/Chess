@@ -1,7 +1,8 @@
 /**
- * board.js — Custom responsive chessboard (CSS Grid + SVG arrow overlay + corner badges)
- * Pieces are NEVER drawn via Unicode or hand-coded SVG: loaded strictly from ./pieces/{piece}.svg
- * with optional fallback to open-source Lichess SVG sets if local files aren't added yet.
+ * board.js — Custom responsive chessboard (CSS Grid + persistent GPU piece layer + SVG arrows + badges)
+ * - Probes ./pieces/ ONCE at startup and caches resolved URLs (zero 404 flicker on moves)
+ * - Keeps persistent DOM nodes for unchanged pieces and smoothly animates moves via transform (0.16s ease-out)
+ * - Pieces are NEVER drawn via Unicode or hand-coded SVG
  */
 
 const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
@@ -19,6 +20,34 @@ const BADGE_META = {
   miss:       { symbol: "✕",  cls: "badge-miss" },
   blunder:    { symbol: "??", cls: "badge-blunder" },
 };
+
+// Module-level local-pieces probe & URL cache (shared across all board instances)
+let localPiecesAvailable = null; // null = unknown, true = local ./pieces/ ok, false = fallback CDN
+let localProbePromise = null;
+const pieceUrlCache = new Map(); // `${pieceSet}:${pieceCode}` -> working URL
+
+function probeLocalPieces() {
+  if (localPiecesAvailable !== null) {
+    return Promise.resolve(localPiecesAvailable);
+  }
+  if (!localProbePromise) {
+    localProbePromise = fetch("./pieces/wK.svg", { method: "HEAD" })
+      .then((res) => {
+        const ct = (res.headers.get("content-type") || "").toLowerCase();
+        localPiecesAvailable = res.ok && !ct.includes("text/html");
+        return localPiecesAvailable;
+      })
+      .catch(() => {
+        localPiecesAvailable = false;
+        return false;
+      });
+  }
+  return localProbePromise;
+}
+
+function getCdnPieceUrl(setName, pieceCode) {
+  return `https://raw.githubusercontent.com/lichess-org/lila/master/public/piece/${setName}/${pieceCode}.svg`;
+}
 
 export function getBadgeMeta(type) {
   return BADGE_META[type] || BADGE_META.good;
@@ -43,28 +72,84 @@ export class ChessBoardUI {
     this.legalTargets = [];
     this.dragging = null;
 
+    this.gridCells = [];
+    this.squareEls = new Map();
+    this.pieceNodes = new Map(); // square -> { el, img, piece, animTimer }
+    this.hasRenderedPieces = false;
+    this._orientationDirty = true;
+    this._skipNextAnim = false;
+    this._waitingProbe = false;
+
     this._initDom();
+
+    // Kick off single startup probe immediately so local vs fallback is known before moves happen
+    if (this.pieceSet === "local" && localPiecesAvailable === null) {
+      probeLocalPieces();
+    }
   }
 
   _initDom() {
     this.container.innerHTML = "";
-    this.squareEls = new Map();
+    this.gridCells = [];
+    this.squareEls.clear();
 
+    // 1. Persistent 64 board squares (never wiped with innerHTML = "")
     for (let r = 0; r < 8; r++) {
+      const row = [];
       for (let f = 0; f < 8; f++) {
         const sq = document.createElement("div");
         sq.className = "sq";
         sq.dataset.gridR = String(r);
         sq.dataset.gridF = String(f);
         sq.addEventListener("pointerdown", (e) => this._onPointerDown(e, sq));
+
+        let rankEl = null;
+        if (f === 0) {
+          rankEl = document.createElement("span");
+          rankEl.className = "coord-rank";
+          sq.appendChild(rankEl);
+        }
+
+        let fileEl = null;
+        if (r === 7) {
+          fileEl = document.createElement("span");
+          fileEl.className = "coord-file";
+          sq.appendChild(fileEl);
+        }
+
+        const hintEl = document.createElement("span");
+        hintEl.className = "sq-hint";
+        hintEl.hidden = true;
+        sq.appendChild(hintEl);
+
         this.container.appendChild(sq);
+        row.push({ el: sq, rankEl, fileEl, hintEl });
       }
+      this.gridCells.push(row);
     }
 
+    // 2. Persistent GPU-accelerated piece layer
+    this.piecesLayer = document.createElement("div");
+    this.piecesLayer.className = "pieces-layer";
+    this.container.appendChild(this.piecesLayer);
+
+    // 3. SVG arrow overlay
     this.arrowSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     this.arrowSvg.setAttribute("class", "board-arrows");
     this.arrowSvg.setAttribute("viewBox", "0 0 800 800");
     this.container.appendChild(this.arrowSvg);
+
+    // 4. Persistent corner badge overlay
+    this.badgesLayer = document.createElement("div");
+    this.badgesLayer.className = "badges-layer";
+    this.badgeSlot = document.createElement("div");
+    this.badgeSlot.className = "badge-slot";
+    this.badgeSlot.hidden = true;
+    this.badgeEl = document.createElement("span");
+    this.badgeEl.className = "sq-badge";
+    this.badgeSlot.appendChild(this.badgeEl);
+    this.badgesLayer.appendChild(this.badgeSlot);
+    this.container.appendChild(this.badgesLayer);
 
     window.addEventListener("pointermove", (e) => this._onPointerMove(e));
     window.addEventListener("pointerup", (e) => this._onPointerUp(e));
@@ -73,20 +158,30 @@ export class ChessBoardUI {
   }
 
   setPieceSet(pieceSet) {
-    this.pieceSet = pieceSet || "local";
-    this.render();
+    const nextSet = pieceSet || "local";
+    if (this.pieceSet === nextSet) return;
+    this.pieceSet = nextSet;
+
+    if (this.pieceSet === "local" && localPiecesAvailable === null) {
+      probeLocalPieces().then(() => this._refreshAllPieceSources());
+      return;
+    }
+    this._refreshAllPieceSources();
   }
 
   setOrientation(color) {
-    this.orientation = color === "b" ? "b" : "w";
-    this.render();
+    const next = color === "b" ? "b" : "w";
+    if (this.orientation === next) return;
+    this.orientation = next;
+    this._orientationDirty = true;
+    this.render({ animate: false });
   }
 
   flip() {
     this.setOrientation(this.orientation === "w" ? "b" : "w");
   }
 
-  setPosition({ fen, lastMove = null, badge = null, arrows = [], checkSquare = null }) {
+  setPosition({ fen, lastMove = null, badge = null, arrows = [], checkSquare = null, animate = true }) {
     this._cancelDrag();
     if (fen) this.fen = fen;
     this.lastMove = lastMove;
@@ -95,7 +190,7 @@ export class ChessBoardUI {
     this.checkSquare = checkSquare;
     this.selectedSquare = null;
     this.legalTargets = [];
-    this.render();
+    this.render({ animate });
   }
 
   _parseFenBoard(fen) {
@@ -123,102 +218,341 @@ export class ChessBoardUI {
     return file + rank;
   }
 
-  _squareToCenter(square) {
+  _squareToGrid(square) {
     const fi = FILES.indexOf(square[0]);
     const ri = RANKS.indexOf(square[1]);
-    const xIndex = this.orientation === "w" ? fi : 7 - fi;
-    const yIndex = this.orientation === "w" ? ri : 7 - ri;
-    return { x: xIndex * 100 + 50, y: yIndex * 100 + 50 };
+    const x = this.orientation === "w" ? fi : 7 - fi;
+    const y = this.orientation === "w" ? ri : 7 - ri;
+    return { x, y };
   }
 
-  _pieceUrls(pieceCode) {
-    const fallbackSet = this.pieceSet === "local" ? "fresca" : this.pieceSet;
-    const cdnUrl = `https://raw.githubusercontent.com/lichess-org/lila/master/public/piece/${fallbackSet}/${pieceCode}.svg`;
-    if (this.pieceSet === "local") {
-      return { primary: `./pieces/${pieceCode}.svg`, fallback: cdnUrl };
+  _squareToTransform(square) {
+    const { x, y } = this._squareToGrid(square);
+    return `translate3d(${x * 100}%, ${y * 100}%, 0)`;
+  }
+
+  _squareToCenter(square) {
+    const { x, y } = this._squareToGrid(square);
+    return { x: x * 100 + 50, y: y * 100 + 50 };
+  }
+
+  _resolvePieceUrl(pieceCode) {
+    const cacheKey = `${this.pieceSet}:${pieceCode}`;
+    if (pieceUrlCache.has(cacheKey)) {
+      return pieceUrlCache.get(cacheKey);
     }
-    return { primary: cdnUrl, fallback: `./pieces/${pieceCode}.svg` };
+
+    let url;
+    if (this.pieceSet === "local") {
+      url = localPiecesAvailable
+        ? `./pieces/${pieceCode}.svg`
+        : getCdnPieceUrl("fresca", pieceCode);
+    } else {
+      url = getCdnPieceUrl(this.pieceSet, pieceCode);
+    }
+
+    pieceUrlCache.set(cacheKey, url);
+    return url;
   }
 
-  render() {
-    const pieces = this._parseFenBoard(this.fen);
-    const cells = this.container.querySelectorAll(".sq");
+  _getFallbackPieceUrl(pieceCode) {
+    if (this.pieceSet === "local") {
+      return getCdnPieceUrl("fresca", pieceCode);
+    }
+    return localPiecesAvailable
+      ? `./pieces/${pieceCode}.svg`
+      : getCdnPieceUrl("fresca", pieceCode);
+  }
+
+  _applyPieceImageSrc(img, pieceCode) {
+    const cacheKey = `${this.pieceSet}:${pieceCode}`;
+    const url = this._resolvePieceUrl(pieceCode);
+    if (img.dataset.resolvedSrc === url) return;
+
+    img.dataset.resolvedSrc = url;
+    img.dataset.triedFallback = "";
+    img.onerror = () => {
+      if (img.dataset.triedFallback) return;
+      img.dataset.triedFallback = "1";
+      const fb = this._getFallbackPieceUrl(pieceCode);
+      if (this.pieceSet === "local") {
+        localPiecesAvailable = false;
+      }
+      pieceUrlCache.set(cacheKey, fb);
+      if (img.dataset.resolvedSrc !== fb) {
+        img.dataset.resolvedSrc = fb;
+        img.src = fb;
+      }
+    };
+    img.src = url;
+  }
+
+  _refreshAllPieceSources() {
+    for (const node of this.pieceNodes.values()) {
+      this._applyPieceImageSrc(node.img, node.piece);
+    }
+  }
+
+  _createPieceNode(pieceCode, square) {
+    const el = document.createElement("div");
+    el.className = "piece-node";
+    el.style.transform = this._squareToTransform(square);
+
+    const img = document.createElement("img");
+    img.className = "piece-img";
+    img.alt = pieceCode;
+    img.draggable = false;
+    this._applyPieceImageSrc(img, pieceCode);
+
+    el.appendChild(img);
+    return { el, img, piece: pieceCode, animTimer: null };
+  }
+
+  render({ animate = true } = {}) {
+    const nextPieces = this._parseFenBoard(this.fen);
+
+    // 1. Update squares (classes, coordinates, legal hints) WITHOUT touching innerHTML
     this.squareEls.clear();
+    const legalTargetSet = new Set(this.legalTargets.map((m) => m.to));
 
-    cells.forEach((cell) => {
-      const r = Number(cell.dataset.gridR);
-      const f = Number(cell.dataset.gridF);
-      const sqName = this._gridToSquare(r, f);
-      cell.dataset.square = sqName;
-      this.squareEls.set(sqName, cell);
+    for (let r = 0; r < 8; r++) {
+      for (let f = 0; f < 8; f++) {
+        const cell = this.gridCells[r][f];
+        const sqName = this._gridToSquare(r, f);
+        cell.el.dataset.square = sqName;
+        this.squareEls.set(sqName, cell.el);
 
-      const fileIdx = FILES.indexOf(sqName[0]);
-      const rankIdx = RANKS.indexOf(sqName[1]);
-      const isLight = (fileIdx + rankIdx) % 2 === 0;
+        const fileIdx = FILES.indexOf(sqName[0]);
+        const rankIdx = RANKS.indexOf(sqName[1]);
+        const isLight = (fileIdx + rankIdx) % 2 === 0;
 
-      cell.className = `sq ${isLight ? "light" : "dark"}`;
-      if (this.lastMove && (this.lastMove.from === sqName || this.lastMove.to === sqName)) {
-        cell.classList.add("last-move");
+        let cls = isLight ? "sq light" : "sq dark";
+        if (this.lastMove && (this.lastMove.from === sqName || this.lastMove.to === sqName)) {
+          cls += " last-move";
+        }
+        if (this.selectedSquare === sqName) {
+          cls += " selected";
+        }
+        if (this.checkSquare === sqName) {
+          cls += " in-check";
+        }
+        if (cell.el.className !== cls) {
+          cell.el.className = cls;
+        }
+
+        if (cell.rankEl && cell.rankEl.textContent !== sqName[1]) {
+          cell.rankEl.textContent = sqName[1];
+        }
+        if (cell.fileEl && cell.fileEl.textContent !== sqName[0]) {
+          cell.fileEl.textContent = sqName[0];
+        }
+
+        if (legalTargetSet.has(sqName)) {
+          const hintCls = nextPieces.has(sqName) ? "sq-hint hint-ring" : "sq-hint hint-dot";
+          if (cell.hintEl.className !== hintCls) cell.hintEl.className = hintCls;
+          cell.hintEl.hidden = false;
+        } else if (!cell.hintEl.hidden) {
+          cell.hintEl.hidden = true;
+        }
       }
-      if (this.selectedSquare === sqName) {
-        cell.classList.add("selected");
-      }
-      if (this.checkSquare === sqName) {
-        cell.classList.add("in-check");
-      }
+    }
 
-      cell.innerHTML = "";
+    // 2. Update persistent badge overlay
+    this._renderBadge();
 
-      // Tucked coordinates on edge squares
-      if (f === 0) {
-        const rankSpan = document.createElement("span");
-        rankSpan.className = "coord-rank";
-        rankSpan.textContent = sqName[1];
-        cell.appendChild(rankSpan);
-      }
-      if (r === 7) {
-        const fileSpan = document.createElement("span");
-        fileSpan.className = "coord-file";
-        fileSpan.textContent = sqName[0];
-        cell.appendChild(fileSpan);
-      }
-
-      // Piece SVG image
-      const pieceCode = pieces.get(sqName);
-      if (pieceCode) {
-        const img = document.createElement("img");
-        img.className = "piece-img";
-        img.alt = pieceCode;
-        img.draggable = false;
-        const { primary, fallback } = this._pieceUrls(pieceCode);
-        img.src = primary;
-        img.onerror = () => {
-          if (img.dataset.triedFallback) return;
-          img.dataset.triedFallback = "1";
-          img.src = fallback;
-        };
-        cell.appendChild(img);
-      }
-
-      // Legal move indicator
-      const legalMove = this.legalTargets.find((m) => m.to === sqName);
-      if (legalMove) {
-        const hint = document.createElement("span");
-        hint.className = pieceCode ? "hint-ring" : "hint-dot";
-        cell.appendChild(hint);
-      }
-
-      // Corner move classification badge
-      if (this.badge && this.badge.square === sqName) {
-        const meta = getBadgeMeta(this.badge.type);
-        const badgeEl = document.createElement("span");
-        badgeEl.className = `sq-badge ${meta.cls}`;
-        badgeEl.textContent = meta.symbol;
-        cell.appendChild(badgeEl);
-      }
-    });
-
+    // 3. Update arrows
     this._renderArrows();
+
+    // 4. Sync persistent piece nodes with smooth slide animation
+    if (this.pieceSet === "local" && localPiecesAvailable === null) {
+      if (!this._waitingProbe) {
+        this._waitingProbe = true;
+        probeLocalPieces().then(() => {
+          this._waitingProbe = false;
+          this._syncPieces(this._parseFenBoard(this.fen), { animate: false });
+        });
+      }
+      return;
+    }
+
+    this._syncPieces(nextPieces, { animate });
+  }
+
+  _syncPieces(nextPieces, { animate = true } = {}) {
+    const orientationChanged = this._orientationDirty;
+    this._orientationDirty = false;
+
+    const nextNodes = new Map();
+    const availableOld = [];
+    const neededNew = [];
+
+    // Separate unchanged squares from changed squares
+    for (const [sq, node] of this.pieceNodes.entries()) {
+      if (nextPieces.get(sq) === node.piece) {
+        nextNodes.set(sq, node);
+      } else {
+        availableOld.push({ sq, piece: node.piece, node });
+      }
+    }
+
+    for (const [sq, piece] of nextPieces.entries()) {
+      if (!nextNodes.has(sq)) {
+        neededNew.push({ sq, piece });
+      }
+    }
+
+    // Match disappeared pieces to appeared pieces for smooth sliding (forward, back, castling, promotion)
+    const usedOld = new Set();
+    const usedNew = new Set();
+    const matchedMoves = [];
+
+    // Priority 1: explicit lastMove hint (handles forward moves and promotions accurately)
+    if (this.lastMove && this.lastMove.from && this.lastMove.to) {
+      const oi = availableOld.findIndex((o) => o.sq === this.lastMove.from);
+      const ni = neededNew.findIndex((n) => n.sq === this.lastMove.to);
+      if (oi !== -1 && ni !== -1) {
+        const o = availableOld[oi];
+        const n = neededNew[ni];
+        const samePiece = o.piece === n.piece;
+        const isPromotion = o.piece[0] === n.piece[0] && o.piece[1] === "P";
+        if (samePiece || isPromotion) {
+          usedOld.add(oi);
+          usedNew.add(ni);
+          matchedMoves.push({ oldEntry: o, newEntry: n });
+        }
+      }
+    }
+
+    // Priority 2: nearest same-piece matching (handles Back/Undo, castling rooks, auto-replies)
+    const candidatePairs = [];
+    for (let oi = 0; oi < availableOld.length; oi++) {
+      if (usedOld.has(oi)) continue;
+      const o = availableOld[oi];
+      const oGrid = this._squareToGrid(o.sq);
+      for (let ni = 0; ni < neededNew.length; ni++) {
+        if (usedNew.has(ni)) continue;
+        const n = neededNew[ni];
+        if (o.piece !== n.piece) continue;
+        const nGrid = this._squareToGrid(n.sq);
+        const distSq = (oGrid.x - nGrid.x) ** 2 + (oGrid.y - nGrid.y) ** 2;
+        candidatePairs.push({ oi, ni, distSq });
+      }
+    }
+    candidatePairs.sort((a, b) => a.distSq - b.distSq);
+    for (const pair of candidatePairs) {
+      if (usedOld.has(pair.oi) || usedNew.has(pair.ni)) continue;
+      usedOld.add(pair.oi);
+      usedNew.add(pair.ni);
+      matchedMoves.push({
+        oldEntry: availableOld[pair.oi],
+        newEntry: neededNew[pair.ni],
+      });
+    }
+
+    // Priority 3: un-promotion on Back (Q/R/B/N -> P of same color within 1 square)
+    for (let oi = 0; oi < availableOld.length; oi++) {
+      if (usedOld.has(oi)) continue;
+      const o = availableOld[oi];
+      const oGrid = this._squareToGrid(o.sq);
+      for (let ni = 0; ni < neededNew.length; ni++) {
+        if (usedNew.has(ni)) continue;
+        const n = neededNew[ni];
+        if (o.piece[0] !== n.piece[0]) continue;
+        const isPromoPair = o.piece[1] === "P" || n.piece[1] === "P";
+        if (!isPromoPair) continue;
+        const nGrid = this._squareToGrid(n.sq);
+        const distSq = (oGrid.x - nGrid.x) ** 2 + (oGrid.y - nGrid.y) ** 2;
+        if (distSq <= 2) {
+          usedOld.add(oi);
+          usedNew.add(ni);
+          matchedMoves.push({ oldEntry: o, newEntry: n });
+          break;
+        }
+      }
+    }
+
+    // Animate single-step moves & castling (<= 2 moved pieces); snap on big jumps, flips, or drag-drop
+    const shouldAnimate =
+      animate &&
+      !this._skipNextAnim &&
+      !orientationChanged &&
+      this.hasRenderedPieces &&
+      matchedMoves.length > 0 &&
+      matchedMoves.length <= 2;
+
+    this._skipNextAnim = false;
+
+    if (!shouldAnimate) {
+      this.piecesLayer.classList.add("no-anim");
+    }
+
+    // Remove unmatched disappeared pieces (captured pieces)
+    for (let oi = 0; oi < availableOld.length; oi++) {
+      if (usedOld.has(oi)) continue;
+      const { node } = availableOld[oi];
+      if (node.animTimer) clearTimeout(node.animTimer);
+      node.el.remove();
+    }
+
+    // Slide matched pieces to their destination squares
+    for (const { oldEntry, newEntry } of matchedMoves) {
+      const node = oldEntry.node;
+      if (node.piece !== newEntry.piece) {
+        node.piece = newEntry.piece;
+        node.img.alt = newEntry.piece;
+        this._applyPieceImageSrc(node.img, newEntry.piece);
+      }
+
+      if (shouldAnimate) {
+        if (node.animTimer) clearTimeout(node.animTimer);
+        node.el.classList.add("piece-moving");
+        node.animTimer = setTimeout(() => {
+          node.el.classList.remove("piece-moving");
+          node.animTimer = null;
+        }, 190);
+      } else {
+        node.el.classList.remove("piece-moving");
+      }
+
+      node.el.style.transform = this._squareToTransform(newEntry.sq);
+      nextNodes.set(newEntry.sq, node);
+    }
+
+    // Insert newly appeared pieces directly at destination (no slide from 0,0)
+    for (let ni = 0; ni < neededNew.length; ni++) {
+      if (usedNew.has(ni)) continue;
+      const { sq, piece } = neededNew[ni];
+      const node = this._createPieceNode(piece, sq);
+      this.piecesLayer.appendChild(node.el);
+      nextNodes.set(sq, node);
+    }
+
+    // Reposition unchanged pieces only when board orientation changed
+    if (orientationChanged) {
+      for (const [sq, node] of nextNodes.entries()) {
+        node.el.style.transform = this._squareToTransform(sq);
+      }
+    }
+
+    if (!shouldAnimate) {
+      void this.piecesLayer.offsetWidth;
+      this.piecesLayer.classList.remove("no-anim");
+    }
+
+    this.pieceNodes = nextNodes;
+    this.hasRenderedPieces = true;
+  }
+
+  _renderBadge() {
+    if (!this.badge || !this.badge.square) {
+      this.badgeSlot.hidden = true;
+      return;
+    }
+    const meta = getBadgeMeta(this.badge.type);
+    this.badgeSlot.style.transform = this._squareToTransform(this.badge.square);
+    this.badgeEl.className = `sq-badge ${meta.cls}`;
+    this.badgeEl.textContent = meta.symbol;
+    this.badgeSlot.hidden = false;
   }
 
   _renderArrows() {
@@ -235,7 +569,6 @@ export class ChessBoardUI {
       const isKnight = (Math.abs(dx) === 100 && Math.abs(dy) === 200) || (Math.abs(dx) === 200 && Math.abs(dy) === 100);
 
       if (isKnight) {
-        // L-shaped knight arrow (just like Chess.com mobile)
         const midX = Math.abs(dy) > Math.abs(dx) ? from.x : to.x;
         const midY = Math.abs(dy) > Math.abs(dx) ? to.y : from.y;
         const endDx = to.x - midX;
@@ -308,7 +641,7 @@ export class ChessBoardUI {
     if (!this.interactive) return;
     const sq = sqEl.dataset.square;
 
-    // If clicking a legal destination for already selected square
+    // Click-to-move to a highlighted legal destination (keep smooth slide animation!)
     if (this.selectedSquare && this.legalTargets.some((m) => m.to === sq)) {
       const from = this.selectedSquare;
       this.selectedSquare = null;
@@ -321,16 +654,16 @@ export class ChessBoardUI {
     if (!moves.length) {
       this.selectedSquare = null;
       this.legalTargets = [];
-      this.render();
+      this.render({ animate: false });
       return;
     }
 
     this.selectedSquare = sq;
     this.legalTargets = moves;
-    this.render();
+    this.render({ animate: false });
 
-    // Start pointer drag
-    const img = this.squareEls.get(sq)?.querySelector(".piece-img");
+    // Start pointer drag using the persistent piece node
+    const img = this.pieceNodes.get(sq)?.img;
     if (img) {
       const ghost = img.cloneNode(true);
       ghost.className = "piece-ghost";
@@ -365,7 +698,10 @@ export class ChessBoardUI {
     if (to && to !== from && this.legalTargets.some((m) => m.to === to)) {
       this.selectedSquare = null;
       this.legalTargets = [];
-      this.onMoveAttempt(from, to);
+      // Piece was manually dragged to the target square — snap without double-sliding
+      this._skipNextAnim = true;
+      const moved = this.onMoveAttempt(from, to);
+      if (!moved) this._skipNextAnim = false;
     }
   }
 }
