@@ -1,0 +1,178 @@
+/**
+ * coach.js — Strictly Hybrid AI Coach
+ * Gemini NEVER invents moves or evaluates positions on its own.
+ * It receives exact Stockfish facts (FEN, played move, best move, eval, SAN PV lines)
+ * and translates them into 2-3 clear Russian sentences.
+ * Supports localStorage API key rotation, model cascade, thinkingBudget control for 2.5 models, and 429 backoff.
+ */
+
+import { formatEval } from "./engine.js";
+
+const CLASS_LABELS_RU = {
+  brilliant:  "Блестящий ход",
+  great:      "Замечательный ход",
+  best:       "Лучший ход",
+  excellent:  "Отличный ход",
+  good:       "Хороший ход",
+  book:       "Теоретический ход",
+  inaccuracy: "Неточность",
+  mistake:    "Ошибка",
+  miss:       "Упущенная возможность",
+  blunder:    "Зевок",
+};
+
+export function getClassificationLabel(cls) {
+  return CLASS_LABELS_RU[cls] || "Ход";
+}
+
+/**
+ * Instant deterministic Russian comment from Stockfish math (works 100% offline)
+ */
+export function buildOfflineCoachComment(moveData) {
+  if (!moveData || !moveData.classification) {
+    return {
+      headline: "Начальная позиция",
+      text: "Листай ходы кнопкой «Далее» или кликни по резкому провалу на графике оценки.",
+    };
+  }
+
+  const label = getClassificationLabel(moveData.classification);
+  const evText = formatEval(moveData.evalCp ?? 0, moveData.evalMate);
+  const bestHint = moveData.bestSan || moveData.bestUci || "";
+
+  switch (moveData.classification) {
+    case "book":
+      return {
+        headline: label,
+        text: `Ход ${moveData.san} — известное дебютное продолжение. Позиция остаётся в рамках теории (${evText}).`,
+      };
+    case "best":
+    case "excellent":
+      return {
+        headline: label,
+        text: `${moveData.san} — точный ход, который удерживает или усиливает позицию (${evText}).`,
+      };
+    case "good":
+      return {
+        headline: label,
+        text: `Надёжный ход ${moveData.san}.${bestHint ? ` Чуть точнее было ${bestHint}.` : ""}`,
+      };
+    case "inaccuracy":
+      return {
+        headline: `${label} (${moveData.san}?!)`,
+        text: `Позиция немного просела (${evText}).${bestHint ? ` Сильнее выглядело ${bestHint}.` : ""}`,
+      };
+    case "mistake":
+      return {
+        headline: `${label} (${moveData.san}?)`,
+        text: `Ход ${moveData.san} отдаёт инициативу или материал (${evText}).${bestHint ? ` Лучший ответ движка: ${bestHint}.` : ""}`,
+      };
+    case "blunder":
+      return {
+        headline: `${label} (${moveData.san}??)`,
+        text: `Критическая ошибка — оценка резко изменилась до ${evText}.${bestHint ? ` Нужно было играть ${bestHint}.` : ""} Нажми «Вариант», чтобы увидеть наказание.`,
+      };
+    default:
+      return { headline: label, text: `Ход ${moveData.san} (оценка ${evText}).` };
+  }
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+/**
+ * Request a live 2-3 sentence Russian explanation from Gemini using strictly Stockfish facts (in SAN).
+ */
+export async function askGeminiCoach(moveData, settings) {
+  const keys = (settings.geminiKeys || "")
+    .split(/\r?\n/)
+    .map((k) => k.trim())
+    .filter(Boolean);
+
+  if (!keys.length) {
+    throw new Error("Добавь API-ключ Gemini во вкладке «Настройки».");
+  }
+
+  const models = (settings.geminiModels || "gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.0-flash")
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+
+  const baseUrl = (settings.geminiBaseUrl || "https://generativelanguage.googleapis.com").replace(/\/+$/, "");
+
+  const sideRu = moveData.color === "w" ? "Белые" : "Чёрные";
+  const evalBefore = formatEval(moveData.evalBeforeCp ?? 0, moveData.evalBeforeMate);
+  const evalAfter = formatEval(moveData.evalCp ?? 0, moveData.evalMate);
+  const pvBestList = moveData.bestPvSan?.length ? moveData.bestPvSan : (moveData.bestPv || []);
+  const pvPunishList = moveData.punishmentPvSan?.length ? moveData.punishmentPvSan : (moveData.punishmentPv || []);
+  const pvBest = pvBestList.slice(0, 5).join(" ");
+  const pvPunish = pvPunishList.slice(0, 5).join(" ");
+
+  const prompt = [
+    "Ты шахматный тренер. Объясни ОДИН ход игрока живо и понятно на русском языке (строго 2–3 коротких предложения, без воды и без выдуманных ходов).",
+    "Опирайся ТОЛЬКО на факты от Stockfish ниже (ходы приведены в стандартной нотации SAN):",
+    `- Позиция после хода (FEN): ${moveData.fen}`,
+    `- Кто ходил: ${sideRu}`,
+    `- Сделанный ход: ${moveData.san} (${getClassificationLabel(moveData.classification)})`,
+    `- Оценка до хода: ${evalBefore} -> после хода: ${evalAfter}`,
+    `- Лучший ход Stockfish: ${moveData.bestSan || moveData.bestUci || "не указан"}`,
+    pvBest ? `- Идея лучшего хода (SAN): ${pvBest}` : "",
+    pvPunish ? `- Вариант наказания за сделанный ход (SAN): ${pvPunish}` : "",
+    "Скажи: 1) в чём конкретный минус/плюс сделанного хода; 2) в чём идея лучшего хода.",
+  ].filter(Boolean).join("\n");
+
+  let lastError = null;
+
+  for (const key of keys) {
+    for (const model of models) {
+      const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+      const generationConfig = {
+        temperature: 0.35,
+        maxOutputTokens: 700,
+      };
+      if (/gemini-2\.5-flash/i.test(model)) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig,
+          }),
+        });
+
+        if (res.status === 429) {
+          // Rate limit — short pause and cascade to next model/key
+          lastError = new Error(`429 лимит на ${model}`);
+          await sleep(1100);
+          continue;
+        }
+
+        if (!res.ok) {
+          lastError = new Error(`HTTP ${res.status} (${model})`);
+          continue;
+        }
+
+        const data = await res.json();
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const text = parts
+          .filter((p) => !p.thought && typeof p.text === "string")
+          .map((p) => p.text)
+          .join("")
+          .trim();
+
+        if (text) {
+          return { text, model };
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
+  }
+
+  throw lastError || new Error("Не удалось получить ответ от Gemini API.");
+}

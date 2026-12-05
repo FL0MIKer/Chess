@@ -1,0 +1,1198 @@
+/**
+ * app.js — Main entry point: 3-tab routing, mobile 2-subscreen layout,
+ * Chess.com API import, Review workflow, Openings & SRS controller, Settings & JSON backup.
+ */
+
+import { loadChessJs } from "./lib/chess-loader.js";
+import { ChessBoardUI, getBadgeMeta } from "./board.js";
+import { engine, cpToWinPercent, formatEval } from "./engine.js";
+import { buildOfflineCoachComment, askGeminiCoach } from "./coach.js";
+import { STARTER_OPENINGS, srsStore } from "./openings.js";
+import { sound } from "./sound.js";
+
+const SETTINGS_KEY = "chesslab_settings_v1";
+const DEMO_PGN = `[Event "Demo Game"]
+[White "Player_W"]
+[Black "Player_B"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 d6 4. Nc3 Bg4 5. h3 Bh5 6. Nxe5 Bxd1 7. Bxf7+ Ke7 8. Nd5# 1-0`;
+
+const DEFAULT_SETTINGS = {
+  chessUsername: "",
+  theme: "light",
+  pieceSet: "local",
+  soundEnabled: true,
+  engineDepth: 12,
+  geminiKeys: "",
+  geminiModels: "gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.0-flash",
+  geminiBaseUrl: "",
+};
+
+const state = {
+  Chess: null,
+  settings: { ...DEFAULT_SETTINGS },
+  activeTab: "review",
+  reviewSubscreen: "board",   // mobile subscreen: 'board' | 'report'
+  openingsSubscreen: "board", // mobile subscreen: 'board' | 'list'
+
+  // Review state
+  reviewBoard: null,
+  positions: [],
+  currentPly: 0,
+  report: null,
+  linePreviewTimer: null,
+  meta: { white: "Белые", black: "Чёрные", event: "Демо-партия" },
+
+  // Openings state
+  openingBoard: null,
+  openingMode: "study", // 'study' | 'drill' | 'srs'
+  colorFilter: "all",
+  activeOpening: STARTER_OPENINGS[0],
+  openingStep: 0,
+  activeSrsCard: null,
+  openingReplyPending: false,
+  openingReplyTimer: null,
+};
+
+const $ = (id) => document.getElementById(id);
+
+/* ==========================================================================
+   Initialization
+   ========================================================================== */
+
+async function bootstrap() {
+  loadSettings();
+  applyTheme(state.settings.theme);
+  sound.setEnabled(state.settings.soundEnabled);
+
+  state.Chess = await loadChessJs();
+
+  initBoards();
+  bindNavigation();
+  bindReviewControls();
+  bindImportModal();
+  bindOpeningsControls();
+  bindSettingsControls();
+  bindKeyboardShortcuts();
+
+  loadPgnIntoReview(DEMO_PGN, { white: "Player_W", black: "Player_B", event: "Демо: Мат Легаля" });
+  renderOpeningsList();
+  selectOpening(STARTER_OPENINGS[0]);
+  updateSrsCounter();
+  updateSubscreenUi();
+  refreshModuleStatus();
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
+}
+
+function loadSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    state.settings = { ...DEFAULT_SETTINGS, ...saved };
+  } catch {
+    state.settings = { ...DEFAULT_SETTINGS };
+  }
+}
+
+function saveSettings() {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings));
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  const meta = $("metaThemeColor");
+  if (meta) meta.setAttribute("content", theme === "dark" ? "#302E2B" : "#F3F2EE");
+}
+
+function showToast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => { el.hidden = true; }, 2400);
+}
+
+/* ==========================================================================
+   Boards
+   ========================================================================== */
+
+function initBoards() {
+  state.reviewBoard = new ChessBoardUI($("reviewBoard"), {
+    orientation: "w",
+    pieceSet: state.settings.pieceSet,
+    interactive: false,
+  });
+
+  state.openingBoard = new ChessBoardUI($("openingBoard"), {
+    orientation: "w",
+    pieceSet: state.settings.pieceSet,
+    interactive: true,
+    getLegalMoves: (sq) => getOpeningLegalMoves(sq),
+    onMoveAttempt: (from, to) => handleOpeningMoveAttempt(from, to),
+  });
+}
+
+/* ==========================================================================
+   3-Tab Navigation & Mobile Subscreen Toggle
+   ========================================================================== */
+
+function setReviewSubscreen(sub) {
+  state.reviewSubscreen = sub === "report" ? "report" : "board";
+  $("view-review").dataset.subscreen = state.reviewSubscreen;
+  updateSubscreenUi();
+}
+
+function setOpeningsSubscreen(sub) {
+  state.openingsSubscreen = sub === "list" ? "list" : "board";
+  $("view-openings").dataset.subscreen = state.openingsSubscreen;
+  updateSubscreenUi();
+}
+
+function updateSubscreenUi() {
+  const btn = $("btnToggleSubscreen");
+  const label = $("btnToggleSubscreenLabel");
+
+  if (state.activeTab === "review") {
+    btn.hidden = false;
+    label.textContent = state.reviewSubscreen === "board" ? "Отчёт" : "← Доска";
+  } else if (state.activeTab === "openings") {
+    btn.hidden = false;
+    label.textContent = state.openingsSubscreen === "board" ? "Список" : "← Доска";
+  } else {
+    btn.hidden = true;
+  }
+}
+
+function bindNavigation() {
+  const titles = {
+    review: ["Разбор партии", "Локальный Stockfish + ИИ-тренер"],
+    openings: ["Дебюты и ловушки", "Разбор идей, проверка и SRS"],
+    settings: ["Настройки", "Chess.com, Gemini API и данные"],
+  };
+
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.tab;
+      state.activeTab = tab;
+      document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b === btn));
+      document.querySelectorAll(".tab-view").forEach((v) => v.classList.toggle("active", v.id === `view-${tab}`));
+      $("topbarTitle").textContent = titles[tab][0];
+      $("topbarSubtitle").textContent = titles[tab][1];
+      $("btnOpenImport").hidden = tab !== "review";
+      updateSubscreenUi();
+      if (tab === "settings") refreshModuleStatus();
+    });
+  });
+
+  $("btnToggleSubscreen").addEventListener("click", () => {
+    if (state.activeTab === "review") {
+      setReviewSubscreen(state.reviewSubscreen === "board" ? "report" : "board");
+    } else if (state.activeTab === "openings") {
+      setOpeningsSubscreen(state.openingsSubscreen === "board" ? "list" : "board");
+    }
+  });
+
+  $("btnWatchReview").addEventListener("click", () => {
+    setReviewSubscreen("board");
+  });
+}
+
+/* ==========================================================================
+   Review Tab: PGN Parsing, Navigation, Analysis & Chart
+   ========================================================================== */
+
+function loadPgnIntoReview(pgnText, fallbackMeta = {}) {
+  stopLinePreview();
+  const chess = new state.Chess();
+  try {
+    chess.loadPgn(pgnText);
+  } catch {
+    showToast("Не удалось прочитать PGN");
+    return false;
+  }
+
+  const headers = chess.header();
+  state.meta = {
+    white: headers.White || fallbackMeta.white || "Белые",
+    black: headers.Black || fallbackMeta.black || "Чёрные",
+    event: headers.Event || fallbackMeta.event || "Партия",
+  };
+
+  const verboseMoves = chess.history({ verbose: true });
+  const replay = new state.Chess();
+  const positions = [
+    {
+      ply: 0,
+      fen: replay.fen(),
+      san: null,
+      uci: null,
+      from: null,
+      to: null,
+      color: null,
+      moveNumber: 0,
+      evalCp: 20,
+      evalMate: null,
+      classification: null,
+    },
+  ];
+
+  verboseMoves.forEach((m, i) => {
+    replay.move(m);
+    positions.push({
+      ply: i + 1,
+      fen: replay.fen(),
+      san: m.san,
+      uci: m.from + m.to + (m.promotion || ""),
+      from: m.from,
+      to: m.to,
+      color: m.color,
+      flags: m.flags,
+      captured: m.captured,
+      isCheckmate: replay.isCheckmate(),
+      isStalemate: replay.isStalemate(),
+      inCheck: replay.inCheck(),
+      moveNumber: Math.floor(i / 2) + 1,
+      evalCp: 0,
+      evalMate: null,
+      classification: null,
+    });
+  });
+
+  state.positions = positions;
+  state.report = null;
+  state.currentPly = 0;
+
+  const myNick = (state.settings.chessUsername || "").toLowerCase();
+  const orientation = myNick && state.meta.black.toLowerCase() === myNick ? "b" : "w";
+  state.reviewBoard.setOrientation(orientation);
+  syncEvalBarOrientation();
+
+  $("gameMatchTitle").textContent = `${state.meta.white} — ${state.meta.black}`;
+  $("gameMetaText").textContent = `${state.meta.event} • ${Math.ceil(verboseMoves.length / 2)} ходов`;
+  $("whitePlayerName").textContent = state.meta.white;
+  $("blackPlayerName").textContent = state.meta.black;
+  $("whiteAccuracy").textContent = "—";
+  $("blackAccuracy").textContent = "—";
+  $("whiteEstRating").textContent = "—";
+  $("blackEstRating").textContent = "—";
+
+  renderMoveStrip();
+  renderBreakdownTable(null);
+  renderEvalChart();
+  goToPly(0, false);
+  return true;
+}
+
+function goToPly(ply, playAudio = true) {
+  stopLinePreview();
+  if (!state.positions.length) return;
+  const clamped = Math.max(0, Math.min(state.positions.length - 1, ply));
+  state.currentPly = clamped;
+  const cur = state.positions[clamped];
+
+  const arrows = [];
+  if (cur.bestUci && cur.classification && ["inaccuracy", "mistake", "blunder", "miss"].includes(cur.classification)) {
+    arrows.push({
+      from: cur.bestUci.slice(0, 2),
+      to: cur.bestUci.slice(2, 4),
+      color: "rgba(129, 182, 76, 0.88)",
+    });
+  }
+
+  const temp = new state.Chess(cur.fen);
+  let checkSquare = null;
+  if (temp.inCheck()) {
+    const kingColor = temp.turn();
+    for (const row of temp.board()) {
+      for (const cell of row) {
+        if (cell && cell.type === "k" && cell.color === kingColor) {
+          checkSquare = cell.square;
+        }
+      }
+    }
+  }
+
+  state.reviewBoard.setPosition({
+    fen: cur.fen,
+    lastMove: cur.from ? { from: cur.from, to: cur.to } : null,
+    badge: cur.classification && cur.to ? { square: cur.to, type: cur.classification } : null,
+    arrows,
+    checkSquare,
+  });
+
+  if (playAudio && clamped > 0) {
+    sound.playForMove(cur);
+  }
+
+  updateEvalBar(cur.evalCp ?? 0, cur.evalMate);
+  updateCoachBubble(cur);
+  highlightActiveMoveChip();
+  renderEvalChart();
+}
+
+function syncEvalBarOrientation() {
+  const wrap = $("evalBarWhite")?.parentElement;
+  if (!wrap || !state.reviewBoard) return;
+  wrap.classList.toggle("flipped", state.reviewBoard.orientation === "b");
+}
+
+function uciLineToSan(startFen, uciList, maxPlies = 5) {
+  if (!startFen || !Array.isArray(uciList) || !uciList.length) return [];
+  const sanMoves = [];
+  try {
+    const temp = new state.Chess(startFen);
+    for (const uci of uciList.slice(0, maxPlies)) {
+      if (!uci || uci.length < 4) break;
+      const mv = temp.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        promotion: uci[4] || "q",
+      });
+      if (!mv) break;
+      sanMoves.push(mv.san);
+    }
+  } catch {
+    // Stop on invalid/partial PV move
+  }
+  return sanMoves;
+}
+
+function updateEvalBar(cpWhite, mateWhite = null) {
+  const winPct = cpToWinPercent(cpWhite);
+  $("evalBarWhite").style.height = `${winPct.toFixed(1)}%`;
+  $("evalBarLabel").textContent = formatEval(cpWhite, mateWhite).replace("+", "");
+  $("coachEvalPill").textContent = formatEval(cpWhite, mateWhite);
+}
+
+function updateCoachBubble(moveData) {
+  const badgeEl = $("coachMoveBadge");
+  const offline = buildOfflineCoachComment(moveData);
+
+  const cls = moveData.classification || "book";
+  const meta = getBadgeMeta(cls);
+  badgeEl.className = `inline-badge ${meta.cls}`;
+  badgeEl.textContent = meta.symbol;
+
+  $("coachHeadline").textContent = offline.headline;
+  const coachTextEl = $("coachText");
+  coachTextEl.textContent = moveData.aiExplanation || offline.text;
+  coachTextEl.scrollTop = 0;
+
+  // Buttons stay fixed in bottom dock — toggle disabled state only (zero layout shift)
+  const hasPunish = Array.isArray(moveData.punishmentPv) && moveData.punishmentPv.length > 0;
+  const hasBest = Array.isArray(moveData.bestPv) && moveData.bestPv.length > 0;
+  $("btnShowLine").disabled = !(hasPunish || hasBest);
+  $("btnAskAi").disabled = !moveData.classification;
+}
+
+function renderMoveStrip() {
+  const strip = $("moveStrip");
+  strip.innerHTML = "";
+
+  for (let i = 1; i < state.positions.length; i++) {
+    const pos = state.positions[i];
+    if (pos.color === "w") {
+      const num = document.createElement("span");
+      num.className = "move-num";
+      num.textContent = `${pos.moveNumber}.`;
+      strip.appendChild(num);
+    }
+
+    const chip = document.createElement("button");
+    chip.className = "move-chip";
+    chip.dataset.ply = String(i);
+    chip.textContent = pos.san;
+
+    if (pos.classification && ["inaccuracy", "mistake", "blunder", "best", "book"].includes(pos.classification)) {
+      const dot = document.createElement("span");
+      dot.className = `move-dot badge-${pos.classification}`;
+      chip.prepend(dot);
+    }
+
+    chip.addEventListener("click", () => goToPly(i, true));
+    strip.appendChild(chip);
+  }
+}
+
+function highlightActiveMoveChip() {
+  const strip = $("moveStrip");
+  let activeChip = null;
+
+  strip.querySelectorAll(".move-chip").forEach((chip) => {
+    const active = Number(chip.dataset.ply) === state.currentPly;
+    chip.classList.toggle("active", active);
+    if (active) activeChip = chip;
+  });
+
+  // Auto-scroll strictly via moveStrip.scrollLeft so viewport never jumps
+  if (activeChip) {
+    const targetLeft = activeChip.offsetLeft - (strip.clientWidth - activeChip.offsetWidth) / 2;
+    strip.scrollLeft = Math.max(0, targetLeft);
+  } else if (state.currentPly === 0) {
+    strip.scrollLeft = 0;
+  }
+}
+
+function renderEvalChart() {
+  const svg = $("evalChartSvg");
+  const W = 360;
+  const H = 96;
+  const n = state.positions.length;
+  if (n < 2) {
+    svg.innerHTML = "";
+    return;
+  }
+
+  const pts = state.positions.map((pos, i) => {
+    const x = (i / (n - 1)) * W;
+    const win = cpToWinPercent(pos.evalCp ?? 0);
+    const y = H - (win / 100) * H;
+    return { x, y, i, cls: pos.classification };
+  });
+
+  const areaPath = [
+    `M 0 ${H}`,
+    ...pts.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`),
+    `L ${W} ${H} Z`,
+  ].join(" ");
+
+  const curPt = pts[state.currentPly] || pts[0];
+
+  const dotsMarkup = pts
+    .filter((p) => p.cls === "blunder" || p.cls === "mistake")
+    .map((p) => {
+      const fill = p.cls === "blunder" ? "#CA3431" : "#E6912C";
+      return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="${fill}" stroke="#fff" stroke-width="1.2" />`;
+    })
+    .join("");
+
+  svg.innerHTML = `
+    <line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="rgba(255,255,255,0.22)" stroke-dasharray="3 3"/>
+    <path d="${areaPath}" fill="rgba(245, 244, 238, 0.92)"/>
+    <line x1="${curPt.x.toFixed(1)}" y1="0" x2="${curPt.x.toFixed(1)}" y2="${H}" stroke="#81B64C" stroke-width="2"/>
+    ${dotsMarkup}
+  `;
+
+  svg.onclick = (e) => {
+    const rect = svg.getBoundingClientRect();
+    const ratio = (e.clientX - rect.left) / rect.width;
+    const idx = Math.round(ratio * (n - 1));
+    goToPly(idx, true);
+    if (window.innerWidth < 860) {
+      setReviewSubscreen("board");
+    }
+  };
+}
+
+function renderBreakdownTable(summary) {
+  const rows = [
+    { key: "best",       label: "Лучший" },
+    { key: "excellent",  label: "Отлично" },
+    { key: "good",       label: "Хорошо" },
+    { key: "book",       label: "Теория" },
+    { key: "inaccuracy", label: "Неточность" },
+    { key: "mistake",    label: "Ошибка" },
+    { key: "blunder",    label: "Зевок" },
+  ];
+
+  const container = $("breakdownTable");
+  container.innerHTML = rows
+    .map((r) => {
+      const meta = getBadgeMeta(r.key);
+      const wVal = summary ? summary.w[r.key] : "—";
+      const bVal = summary ? summary.b[r.key] : "—";
+      return `
+        <div class="bd-row">
+          <span>${r.label}</span>
+          <span class="bd-num">${wVal}</span>
+          <span class="bd-icon-cell"><span class="inline-badge ${meta.cls}">${meta.symbol}</span></span>
+          <span class="bd-num">${bVal}</span>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function runFullGameAnalysis() {
+  if (state.positions.length < 2) return;
+  const banner = $("analysisBanner");
+  const btn = $("btnRunAnalysis");
+  banner.hidden = false;
+  btn.disabled = true;
+
+  try {
+    const report = await engine.analyzeGame(state.positions, {
+      depth: Number(state.settings.engineDepth) || 12,
+      onProgress: (pct, cur, total) => {
+        $("analysisPercent").textContent = `${pct}%`;
+        $("analysisProgressBar").style.width = `${pct}%`;
+        $("analysisStatusText").textContent = `Анализ хода ${cur} из ${total}...`;
+      },
+    });
+
+    report.moves.forEach((m, idx) => {
+      if (idx > 0) {
+        const prevFen = report.moves[idx - 1].fen;
+        if (m.bestPv?.length) {
+          m.bestPvSan = uciLineToSan(prevFen, m.bestPv, 5);
+        }
+        if (m.punishmentPv?.length) {
+          m.punishmentPvSan = uciLineToSan(m.fen, m.punishmentPv, 5);
+        }
+        if (m.bestUci) {
+          const bestFromUci = uciLineToSan(prevFen, [m.bestUci], 1)[0];
+          if (bestFromUci) m.bestSan = bestFromUci;
+        } else if (m.bestPvSan?.length) {
+          m.bestSan = m.bestPvSan[0];
+        }
+      }
+    });
+
+    state.positions = report.moves;
+    state.report = report;
+
+    $("whiteAccuracy").textContent = report.whiteAccuracy.toFixed(1).replace(".", ",");
+    $("blackAccuracy").textContent = report.blackAccuracy.toFixed(1).replace(".", ",");
+    $("whiteEstRating").textContent = String(report.whiteEstRating);
+    $("blackEstRating").textContent = String(report.blackEstRating);
+
+    renderMoveStrip();
+    renderBreakdownTable(report.summary);
+    goToPly(state.currentPly, false);
+
+    if (report.engineMode === "fallback-heuristic") {
+      showToast("Демо-анализ завершён (добавь Stockfish в lib/)");
+    } else {
+      showToast("Отчёт Stockfish готов!");
+    }
+  } finally {
+    banner.hidden = true;
+    btn.disabled = false;
+  }
+}
+
+function stopLinePreview() {
+  if (state.linePreviewTimer) {
+    clearInterval(state.linePreviewTimer);
+    state.linePreviewTimer = null;
+  }
+}
+
+function playPunishmentLine() {
+  stopLinePreview();
+  const cur = state.positions[state.currentPly];
+  if (!cur) return;
+
+  const usePunish = Array.isArray(cur.punishmentPv) && cur.punishmentPv.length > 0;
+  const useBest = !usePunish && Array.isArray(cur.bestPv) && cur.bestPv.length > 0 && state.currentPly > 0;
+  if (!usePunish && !useBest) return;
+
+  const startFen = usePunish ? cur.fen : state.positions[state.currentPly - 1].fen;
+  const pv = (usePunish ? cur.punishmentPv : cur.bestPv).slice(0, 5);
+  const arrowColor = usePunish ? "rgba(230, 86, 62, 0.85)" : "rgba(129, 182, 76, 0.9)";
+
+  const temp = new state.Chess(startFen);
+  let step = 0;
+
+  showToast(usePunish ? "Показываю вариант наказания..." : "Показываю лучший вариант...");
+  state.linePreviewTimer = setInterval(() => {
+    if (step >= pv.length) {
+      stopLinePreview();
+      return;
+    }
+    const uci = pv[step++];
+    const mv = temp.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || "q" });
+    if (!mv) {
+      stopLinePreview();
+      return;
+    }
+    state.reviewBoard.setPosition({
+      fen: temp.fen(),
+      lastMove: { from: mv.from, to: mv.to },
+      arrows: [{ from: mv.from, to: mv.to, color: arrowColor }],
+    });
+    sound.playForMove(mv);
+  }, 750);
+}
+
+function bindReviewControls() {
+  $("btnFirst").addEventListener("click", () => goToPly(0, false));
+  $("btnStripPrev").addEventListener("click", () => goToPly(state.currentPly - 1, true));
+  $("btnStripNext").addEventListener("click", () => goToPly(state.currentPly + 1, true));
+  $("btnNextPrimary").addEventListener("click", () => goToPly(state.currentPly + 1, true));
+  $("btnLast").addEventListener("click", () => goToPly(state.positions.length - 1, false));
+  $("btnFlip").addEventListener("click", () => {
+    state.reviewBoard.flip();
+    syncEvalBarOrientation();
+  });
+  $("btnRunAnalysis").addEventListener("click", () => runFullGameAnalysis());
+  $("btnShowLine").addEventListener("click", () => playPunishmentLine());
+
+  $("btnAskAi").addEventListener("click", async () => {
+    const cur = state.positions[state.currentPly];
+    if (!cur) return;
+    const prevFen = state.currentPly > 0 ? state.positions[state.currentPly - 1]?.fen : null;
+    if (prevFen && cur.bestPv?.length && !cur.bestPvSan?.length) {
+      cur.bestPvSan = uciLineToSan(prevFen, cur.bestPv, 5);
+    }
+    if (cur.punishmentPv?.length && !cur.punishmentPvSan?.length) {
+      cur.punishmentPvSan = uciLineToSan(cur.fen, cur.punishmentPv, 5);
+    }
+    const btn = $("btnAskAi");
+    const lbl = $("btnAskAiLabel");
+    btn.disabled = true;
+    lbl.textContent = "Думаю...";
+    try {
+      const res = await askGeminiCoach(cur, state.settings);
+      cur.aiExplanation = res.text;
+      const textEl = $("coachText");
+      textEl.textContent = res.text;
+      textEl.scrollTop = 0;
+      showToast(`Объяснил ${res.model}`);
+    } catch (err) {
+      showToast(err.message || "Ошибка Gemini API");
+    } finally {
+      btn.disabled = !cur.classification;
+      lbl.textContent = "Объяснить";
+    }
+  });
+}
+
+/* ==========================================================================
+   Chess.com Public API Import + PGN Modal
+   ========================================================================== */
+
+function bindImportModal() {
+  const modal = $("importModal");
+  $("btnOpenImport").addEventListener("click", () => {
+    $("importUsernameInput").value = state.settings.chessUsername || "";
+    modal.hidden = false;
+    if (state.settings.chessUsername && !$("chessComGamesList").children.length) {
+      fetchChessComGames(state.settings.chessUsername);
+    }
+  });
+  $("btnCloseImport").addEventListener("click", () => { modal.hidden = true; });
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) modal.hidden = true;
+  });
+
+  document.querySelectorAll("[data-import-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.importTab;
+      document.querySelectorAll("[data-import-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+      $("importPanelChessCom").classList.toggle("active", target === "chesscom");
+      $("importPanelPgn").classList.toggle("active", target === "pgn");
+    });
+  });
+
+  $("btnFetchGames").addEventListener("click", () => {
+    const user = $("importUsernameInput").value.trim();
+    if (!user) return showToast("Введи ник Chess.com");
+    state.settings.chessUsername = user;
+    saveSettings();
+    $("setChessUsername").value = user;
+    fetchChessComGames(user);
+  });
+
+  $("btnLoadPgn").addEventListener("click", () => {
+    const pgn = $("pgnPasteInput").value.trim();
+    if (!pgn) return showToast("Вставь PGN");
+    if (loadPgnIntoReview(pgn)) {
+      modal.hidden = true;
+      setReviewSubscreen("report");
+      showToast("Партия загружена — нажми «Анализ»");
+    }
+  });
+}
+
+async function fetchChessComGames(username) {
+  const statusEl = $("chessComGamesStatus");
+  const listEl = $("chessComGamesList");
+  statusEl.textContent = "Загружаю архив партий...";
+  listEl.innerHTML = "";
+
+  try {
+    const cleanUser = encodeURIComponent(username.toLowerCase());
+    const archRes = await fetch(`https://api.chess.com/pub/player/${cleanUser}/games/archives`);
+    if (!archRes.ok) throw new Error("Игрок не найден на Chess.com");
+    const archData = await archRes.json();
+    const archives = archData.archives || [];
+    if (!archives.length) throw new Error("У игрока пока нет партий");
+
+    const latestUrl = archives[archives.length - 1];
+    const gamesRes = await fetch(latestUrl);
+    const gamesData = await gamesRes.json();
+    const games = (gamesData.games || [])
+      .filter((g) => g.rules === "chess")
+      .slice(-15)
+      .reverse();
+
+    statusEl.textContent = games.length
+      ? `Найдено стандартных партий: ${games.length}`
+      : "Стандартных партий за последний месяц не найдено";
+
+    games.forEach((g) => {
+      const isWhite = g.white?.username?.toLowerCase() === username.toLowerCase();
+      const me = isWhite ? g.white : g.black;
+      const opp = isWhite ? g.black : g.white;
+      const resCode = me?.result === "win" ? "win" : ["agreed", "repetition", "stalemate", "insufficient", "timevsinsufficient"].includes(me?.result) ? "draw" : "loss";
+      const resChar = resCode === "win" ? "+" : resCode === "draw" ? "=" : "−";
+
+      const row = document.createElement("button");
+      row.className = "game-row";
+      row.innerHTML = `
+        <div class="game-row-info">
+          <strong>${opp?.username || "Соперник"} (${opp?.rating || "?"})</strong>
+          <span>${g.time_class || "chess"} • ${isWhite ? "Белыми" : "Чёрными"} • ${new Date((g.end_time || 0) * 1000).toLocaleDateString("ru-RU")}</span>
+        </div>
+        <span class="result-badge res-${resCode}">${resChar}</span>
+      `;
+      row.addEventListener("click", () => {
+        if (!g.pgn) return showToast("У этой партии нет PGN");
+        loadPgnIntoReview(g.pgn, {
+          white: g.white?.username,
+          black: g.black?.username,
+          event: `Chess.com ${g.time_class || ""}`,
+        });
+        $("importModal").hidden = true;
+        setReviewSubscreen("report");
+        showToast("Партия импортирована! Нажми «Анализ»");
+      });
+      listEl.appendChild(row);
+    });
+  } catch (err) {
+    statusEl.textContent = err.message || "Ошибка загрузки с Chess.com";
+  }
+}
+
+/* ==========================================================================
+   Openings & Traps Trainer + SRS
+   ========================================================================== */
+
+function bindOpeningsControls() {
+  document.querySelectorAll("[data-opening-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.openingMode = btn.dataset.openingMode;
+      document.querySelectorAll("[data-opening-mode]").forEach((b) => b.classList.toggle("active", b === btn));
+      if (state.openingMode === "srs") {
+        startNextSrsCard();
+      } else {
+        selectOpening(state.activeOpening);
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-color-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.colorFilter = btn.dataset.colorFilter;
+      document.querySelectorAll("[data-color-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderOpeningsList();
+    });
+  });
+
+  $("btnOpReset").addEventListener("click", () => {
+    if (state.openingMode === "srs") startNextSrsCard();
+    else selectOpening(state.activeOpening);
+  });
+  $("btnOpPrev").addEventListener("click", () => {
+    if (state.openingMode === "study" && state.openingStep > 0) {
+      state.openingStep--;
+      renderOpeningPosition();
+    }
+  });
+  $("btnOpNext").addEventListener("click", () => {
+    if (state.openingMode === "study") {
+      if (state.openingStep < state.activeOpening.steps.length) {
+        state.openingStep++;
+        renderOpeningPosition(true);
+      } else {
+        showToast("Линия пройдена! Переключись на «Проверка»");
+      }
+    } else if (state.openingMode === "srs") {
+      startNextSrsCard();
+    }
+  });
+  $("btnOpFlip").addEventListener("click", () => state.openingBoard.flip());
+  $("btnOpeningHint").addEventListener("click", () => showOpeningHint());
+}
+
+function renderOpeningsList() {
+  const list = $("openingsList");
+  list.innerHTML = "";
+  const filtered = STARTER_OPENINGS.filter((o) => state.colorFilter === "all" || o.color === state.colorFilter);
+
+  filtered.forEach((op) => {
+    const item = document.createElement("button");
+    item.className = `opening-item ${state.activeOpening?.id === op.id ? "active" : ""}`;
+    item.innerHTML = `
+      <div>
+        <div class="opening-title">${op.name}</div>
+        <div class="opening-meta">${op.category} • ${op.steps.length} полуходов</div>
+      </div>
+      <span class="color-tag ${op.color}">${op.color === "w" ? "Белые" : "Чёрные"}</span>
+    `;
+    item.addEventListener("click", () => {
+      if (state.openingMode === "srs") {
+        state.openingMode = "study";
+        document.querySelectorAll("[data-opening-mode]").forEach((b) =>
+          b.classList.toggle("active", b.dataset.openingMode === "study")
+        );
+      }
+      selectOpening(op);
+      renderOpeningsList();
+      if (window.innerWidth < 860) {
+        setOpeningsSubscreen("board");
+      }
+    });
+    list.appendChild(item);
+  });
+}
+
+function clearOpeningReplyLock() {
+  if (state.openingReplyTimer) {
+    clearTimeout(state.openingReplyTimer);
+    state.openingReplyTimer = null;
+  }
+  state.openingReplyPending = false;
+}
+
+function selectOpening(opening) {
+  clearOpeningReplyLock();
+  state.activeOpening = opening;
+  state.openingStep = 0;
+  state.activeSrsCard = null;
+  state.openingBoard.setOrientation(opening.color);
+
+  if (state.openingMode === "drill" && opening.color === "b") {
+    state.openingStep = 1;
+  }
+  renderOpeningPosition(false);
+}
+
+function buildOpeningChessAt(stepCount) {
+  const chess = new state.Chess();
+  const op = state.activeOpening;
+  let lastMv = null;
+  for (let i = 0; i < stepCount && i < op.steps.length; i++) {
+    lastMv = chess.move(op.steps[i].san);
+  }
+  return { chess, lastMv };
+}
+
+function renderOpeningPosition(playAudio = false) {
+  const op = state.activeOpening;
+  const { chess, lastMv } = buildOpeningChessAt(state.openingStep);
+
+  state.openingBoard.setPosition({
+    fen: chess.fen(),
+    lastMove: lastMv ? { from: lastMv.from, to: lastMv.to } : null,
+    badge: state.openingStep > 0 && lastMv ? { square: lastMv.to, type: op.steps[state.openingStep - 1].trap ? "great" : "book" } : null,
+  });
+
+  if (playAudio && lastMv) sound.playForMove(lastMv);
+
+  const badge = $("openingBadge");
+  badge.className = "inline-badge badge-book";
+  badge.textContent = "📖";
+
+  const coachTextEl = $("openingCoachText");
+
+  if (state.openingMode === "study") {
+    $("openingHeadline").textContent = `${op.name} (${state.openingStep}/${op.steps.length})`;
+    coachTextEl.textContent = state.openingStep === 0 ? op.description : op.steps[state.openingStep - 1].note;
+    $("btnOpeningHint").disabled = true;
+    $("btnOpPrev").disabled = state.openingStep === 0;
+    $("btnOpNext").disabled = false;
+  } else if (state.openingMode === "drill") {
+    $("btnOpPrev").disabled = true;
+    $("btnOpNext").disabled = true;
+    if (state.openingStep >= op.steps.length) {
+      badge.className = "inline-badge badge-best";
+      badge.textContent = "★";
+      $("openingHeadline").textContent = "Линия пройдена без ошибок!";
+      coachTextEl.textContent = "Отличная память. Выбери другой дебют или повтори ещё раз.";
+      $("btnOpeningHint").disabled = true;
+    } else {
+      $("openingHeadline").textContent = `Твой ход (${op.color === "w" ? "белые" : "чёрные"})`;
+      coachTextEl.textContent = `Сделай верный ход по линии «${op.name}». Если ошибёшься, позиция уйдёт в SRS-колоду.`;
+      $("btnOpeningHint").disabled = false;
+    }
+  }
+  coachTextEl.scrollTop = 0;
+}
+
+function getOpeningLegalMoves(sq) {
+  if (state.openingMode === "study" || state.openingReplyPending) return [];
+  const chess = state.openingMode === "srs" && state.activeSrsCard
+    ? new state.Chess(state.activeSrsCard.fen)
+    : buildOpeningChessAt(state.openingStep).chess;
+  return chess.moves({ square: sq, verbose: true });
+}
+
+function handleOpeningMoveAttempt(from, to) {
+  if (state.openingReplyPending) return false;
+  if (state.openingMode === "srs" && state.activeSrsCard) {
+    const card = state.activeSrsCard;
+    const chess = new state.Chess(card.fen);
+    const mv = chess.move({ from, to, promotion: "q" });
+    if (!mv) return false;
+
+    if (mv.san === card.expectedSan) {
+      sound.playSuccess();
+      srsStore.markResult(card.id, true);
+      updateSrsCounter();
+      state.openingBoard.setPosition({
+        fen: chess.fen(),
+        lastMove: { from: mv.from, to: mv.to },
+        badge: { square: mv.to, type: "best" },
+      });
+      $("openingHeadline").textContent = `Верно! (${mv.san})`;
+      $("openingCoachText").textContent = card.note || "Карточка перенесена на следующий интервал повторения.";
+      $("openingCoachText").scrollTop = 0;
+    } else {
+      sound.playError();
+      srsStore.markResult(card.id, false);
+      showOpeningHint();
+      $("openingHeadline").textContent = `Не совсем (${mv.san})`;
+      $("openingCoachText").textContent = `Нужно играть ${card.expectedSan}. Посмотри на зелёную стрелку и попробуй снова.`;
+      $("openingCoachText").scrollTop = 0;
+    }
+    return true;
+  }
+
+  if (state.openingMode !== "drill") return false;
+  const op = state.activeOpening;
+  if (state.openingStep >= op.steps.length) return false;
+
+  const { chess } = buildOpeningChessAt(state.openingStep);
+  const fenBefore = chess.fen();
+  const expected = op.steps[state.openingStep];
+  const mv = chess.move({ from, to, promotion: "q" });
+  if (!mv) return false;
+
+  if (mv.san === expected.san) {
+    sound.playSuccess();
+    state.openingStep++;
+    renderOpeningPosition(false);
+    $("openingHeadline").textContent = `Точно! ${mv.san}`;
+    $("openingCoachText").textContent = expected.note;
+    $("openingCoachText").scrollTop = 0;
+
+    if (state.openingStep < op.steps.length) {
+      clearOpeningReplyLock();
+      state.openingReplyPending = true;
+      state.openingReplyTimer = setTimeout(() => {
+        state.openingReplyPending = false;
+        state.openingReplyTimer = null;
+        if (state.openingMode !== "drill") return;
+        state.openingStep++;
+        renderOpeningPosition(true);
+      }, 520);
+    }
+  } else {
+    sound.playError();
+    srsStore.addOrReset({
+      openingId: op.id,
+      openingName: op.name,
+      stepIndex: state.openingStep,
+      fen: fenBefore,
+      expectedSan: expected.san,
+      color: op.color,
+      note: expected.note,
+    });
+    updateSrsCounter();
+    showOpeningHint();
+    $("openingBadge").className = "inline-badge badge-mistake";
+    $("openingBadge").textContent = "?";
+    $("openingHeadline").textContent = `Ошибка: ${mv.san}`;
+    $("openingCoachText").textContent = `В этой позиции лучше ${expected.san}. Позиция добавлена в SRS-колоду на повторение.`;
+    $("openingCoachText").scrollTop = 0;
+  }
+  return true;
+}
+
+function showOpeningHint() {
+  let chess, expectedSan;
+  if (state.openingMode === "srs" && state.activeSrsCard) {
+    chess = new state.Chess(state.activeSrsCard.fen);
+    expectedSan = state.activeSrsCard.expectedSan;
+  } else {
+    const op = state.activeOpening;
+    if (state.openingStep >= op.steps.length) return;
+    chess = buildOpeningChessAt(state.openingStep).chess;
+    expectedSan = op.steps[state.openingStep].san;
+  }
+  const legal = chess.moves({ verbose: true }).find((m) => m.san === expectedSan);
+  if (legal) {
+    state.openingBoard.setPosition({
+      fen: chess.fen(),
+      arrows: [{ from: legal.from, to: legal.to, color: "rgba(129, 182, 76, 0.9)" }],
+    });
+  }
+}
+
+function startNextSrsCard() {
+  clearOpeningReplyLock();
+  const due = srsStore.getDueCards();
+  updateSrsCounter();
+  $("btnOpPrev").disabled = true;
+
+  if (!due.length) {
+    state.activeSrsCard = null;
+    $("openingHeadline").textContent = "SRS-колода пуста!";
+    $("openingCoachText").textContent = "Все сложные позиции повторены. Ошибки из режима «Проверка» будут попадать сюда автоматически.";
+    $("openingCoachText").scrollTop = 0;
+    $("btnOpeningHint").disabled = true;
+    $("btnOpNext").disabled = true;
+    return;
+  }
+  const card = due[0];
+  state.activeSrsCard = card;
+  state.openingBoard.setOrientation(card.color || "w");
+  state.openingBoard.setPosition({ fen: card.fen });
+  $("btnOpeningHint").disabled = false;
+  $("btnOpNext").disabled = false;
+  $("openingHeadline").textContent = `SRS: ${card.openingName}`;
+  $("openingCoachText").textContent = "Вспомни правильный ход в этой позиции.";
+  $("openingCoachText").scrollTop = 0;
+}
+
+function updateSrsCounter() {
+  $("srsDueCount").textContent = String(srsStore.getDueCards().length);
+}
+
+/* ==========================================================================
+   Settings, Module Diagnostics & JSON Backup
+   ========================================================================== */
+
+function bindSettingsControls() {
+  $("setChessUsername").value = state.settings.chessUsername;
+  $("setTheme").value = state.settings.theme;
+  $("setPieceSet").value = state.settings.pieceSet;
+  $("setSoundEnabled").checked = state.settings.soundEnabled;
+  $("setEngineDepth").value = String(state.settings.engineDepth);
+  $("setGeminiKeys").value = state.settings.geminiKeys;
+  $("setGeminiModels").value = state.settings.geminiModels;
+  $("setGeminiBaseUrl").value = state.settings.geminiBaseUrl;
+
+  $("btnSaveProfile").addEventListener("click", () => {
+    state.settings.chessUsername = $("setChessUsername").value.trim();
+    saveSettings();
+    showToast("Профиль сохранён");
+  });
+
+  $("setTheme").addEventListener("change", (e) => {
+    state.settings.theme = e.target.value;
+    applyTheme(state.settings.theme);
+    saveSettings();
+  });
+
+  $("setPieceSet").addEventListener("change", (e) => {
+    state.settings.pieceSet = e.target.value;
+    state.reviewBoard.setPieceSet(state.settings.pieceSet);
+    state.openingBoard.setPieceSet(state.settings.pieceSet);
+    saveSettings();
+  });
+
+  $("setSoundEnabled").addEventListener("change", (e) => {
+    state.settings.soundEnabled = e.target.checked;
+    sound.setEnabled(state.settings.soundEnabled);
+    saveSettings();
+  });
+
+  $("btnTestSound").addEventListener("click", () => {
+    sound.playMove();
+    setTimeout(() => sound.playCapture(), 180);
+    setTimeout(() => sound.playCheck(), 380);
+  });
+
+  $("setEngineDepth").addEventListener("change", (e) => {
+    state.settings.engineDepth = Number(e.target.value);
+    saveSettings();
+  });
+
+  $("btnSaveAi").addEventListener("click", () => {
+    state.settings.geminiKeys = $("setGeminiKeys").value.trim();
+    state.settings.geminiModels = $("setGeminiModels").value.trim();
+    state.settings.geminiBaseUrl = $("setGeminiBaseUrl").value.trim();
+    saveSettings();
+    showToast("Настройки ИИ сохранены локально");
+  });
+
+  $("btnExportJson").addEventListener("click", () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      settings: { ...state.settings, geminiKeys: "" },
+      srsCards: srsStore.exportData(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "chesslab-backup.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+
+  $("inputImportJson").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (data.srsCards) srsStore.importData(data.srsCards);
+      if (data.settings) {
+        state.settings = { ...state.settings, ...data.settings, geminiKeys: state.settings.geminiKeys };
+        saveSettings();
+        applyTheme(state.settings.theme);
+      }
+      updateSrsCounter();
+      showToast("Прогресс импортирован!");
+    } catch {
+      showToast("Неверный формат .json");
+    }
+    e.target.value = "";
+  });
+}
+
+async function refreshModuleStatus() {
+  const list = $("moduleStatusList");
+  const mode = await engine.init();
+  let hasLocalPiece = false;
+  try {
+    const r = await fetch("./pieces/wK.svg", { method: "HEAD" });
+    hasLocalPiece = r.ok;
+  } catch {}
+
+  const items = [
+    ["Stockfish (lib/)", mode === "local-worker" ? "✅ Локальный Web Worker" : "⚠️ Не найден (демо-режим)"],
+    ["Фигуры (pieces/)", hasLocalPiece ? "✅ 12 локальных SVG" : "ℹ️ Авто-fallback (Fresca SVG)"],
+    ["SRS-карточек в памяти", `${srsStore.cards.length} (к повтору: ${srsStore.getDueCards().length})`],
+  ];
+
+  list.innerHTML = items
+    .map(([k, v]) => `<div class="status-item"><span>${k}</span><strong>${v}</strong></div>`)
+    .join("");
+}
+
+/* ==========================================================================
+   Keyboard Shortcuts (PC)
+   ========================================================================== */
+
+function bindKeyboardShortcuts() {
+  window.addEventListener("keydown", (e) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+    if (state.activeTab !== "review") return;
+    if (e.key === "ArrowRight") goToPly(state.currentPly + 1, true);
+    else if (e.key === "ArrowLeft") goToPly(state.currentPly - 1, true);
+    else if (e.key === "Home") goToPly(0, false);
+    else if (e.key === "End") goToPly(state.positions.length - 1, false);
+    else if (e.key.toLowerCase() === "f") {
+      state.reviewBoard.flip();
+      syncEvalBarOrientation();
+    }
+  });
+}
+
+bootstrap();
