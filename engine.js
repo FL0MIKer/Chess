@@ -1,8 +1,8 @@
 /**
  * engine.js — Single-threaded Stockfish.js Web Worker wrapper (GitHub Pages compatible, no COOP/COEP)
  * - Chess.com-style Win% logistic curve & move classification thresholds
- * - Stricter CAPS2-inspired accuracy (weighted + harmonic mean, excluding book moves)
- * - Realistic Estimated Game Rating anchored to PGN Elo (or 1000 fallback) + blunder/result adjustments
+ * - CAPS2-style volatility-weighted accuracy (equal/sharp positions weigh more, clustered errors penalized)
+ * - Wider Estimated Game Rating (+400..+650 on clean wins, down to 150..300 on collapses)
  */
 
 /**
@@ -40,33 +40,57 @@ export function classifyMove({ winLoss, isBest, isBook }) {
 }
 
 /**
- * Stricter CAPS2-style game accuracy:
- * 50% volatility-weighted mean (sharp drops weigh heavier) + 50% harmonic mean
+ * CAPS2-style volatility-weighted game accuracy:
+ * - Moves in equal/sharp positions (winBefore ~ 50%) carry higher weight than
+ *   inaccuracies in already hopeless (<10%) or completely won (>90%) positions.
+ * - Sharp drops and consecutive/clustered mistakes & blunders carry extra penalty,
+ *   producing clear separation between accurate and error-prone players.
  */
-export function computeGameAccuracy(moveAccs) {
-  if (!moveAccs || !moveAccs.length) return 0;
+export function computeGameAccuracy(moveEntries) {
+  if (!moveEntries || !moveEntries.length) return 0;
 
   let weightedSum = 0;
   let weightTotal = 0;
   let invSum = 0;
+  let badStreak = 0;
+  let streakPenalty = 0;
 
-  for (const acc of moveAccs) {
-    const clamped = Math.max(0, Math.min(100, acc));
-    const dropRatio = (100 - clamped) / 100;
-    const weight = 1 + 1.5 * dropRatio * dropRatio;
-    weightedSum += clamped * weight;
+  for (const entry of moveEntries) {
+    const acc = Math.max(0, Math.min(100, typeof entry === "number" ? entry : entry.acc));
+    const winBefore = typeof entry === "number" ? 50 : Math.max(0, Math.min(100, entry.winBefore ?? 50));
+    const winLoss = typeof entry === "number" ? 0 : Math.max(0, entry.winLoss ?? 0);
+
+    // Volatility/criticality weight: 1.0 at 50% (sharp/equal), 0.30 at 0%/100% (decided)
+    const criticality = 0.30 + 0.70 * Math.sin((winBefore / 100) * Math.PI);
+    const dropRatio = (100 - acc) / 100;
+    const dropBoost = 1 + 1.4 * dropRatio * dropRatio;
+    const weight = criticality * dropBoost;
+
+    weightedSum += acc * weight;
     weightTotal += weight;
-    invSum += 1 / Math.max(12, clamped);
+    invSum += weight / Math.max(10, acc);
+
+    // Extra penalty for a series of mistakes/blunders
+    if (winLoss > 10.0) {
+      badStreak++;
+      if (badStreak >= 2) {
+        streakPenalty += 0.75;
+      }
+    } else {
+      badStreak = 0;
+    }
   }
 
   const weightedMean = weightedSum / weightTotal;
-  const harmonicMean = moveAccs.length / invSum;
-  return Number((0.5 * weightedMean + 0.5 * harmonicMean).toFixed(1));
+  const weightedHarmonic = weightTotal / invSum;
+  const combined = 0.55 * weightedMean + 0.45 * weightedHarmonic - Math.min(6.0, streakPenalty);
+  return Number(Math.max(0, Math.min(100, combined)).toFixed(1));
 }
 
 /**
- * Realistic Chess.com-style estimated game rating (rounded to nearest 50).
+ * Wider Chess.com-style estimated game rating (rounded to nearest 50).
  * Anchors to average game Elo when WhiteElo/BlackElo exist in PGN; otherwise anchors at 1000.
+ * Clean play can rise +400..+650 above base; collapses can drop down to 150..300.
  */
 export function estimateGameRating({ accuracy, blunders = 0, mistakes = 0, myElo = null, oppElo = null, outcome = null }) {
   const validMy = Number.isFinite(myElo) && myElo > 100 ? myElo : null;
@@ -82,19 +106,19 @@ export function estimateGameRating({ accuracy, blunders = 0, mistakes = 0, myElo
     base = validOpp;
   }
 
-  const expectedAcc = Math.max(65, Math.min(92, 62 + base / 85));
-  const outcomeShift = outcome === "win" ? 120 : outcome === "loss" ? -120 : 0;
+  const expectedAcc = Math.max(64, Math.min(92, 62 + base / 85));
+  const outcomeShift = outcome === "win" ? 200 : outcome === "loss" ? -220 : 0;
 
   let raw;
   let clamped;
   if (hasElo) {
-    raw = base + (accuracy - expectedAcc) * 18 - blunders * 35 - mistakes * 10 + outcomeShift;
-    const lowCap = Math.max(100, base - 500);
-    const highCap = Math.min(2900, base + 700);
+    raw = base + (accuracy - expectedAcc) * 26 - blunders * 45 - mistakes * 18 + outcomeShift;
+    const lowCap = Math.max(150, base - 600);
+    const highCap = Math.min(3000, base + 700);
     clamped = Math.max(lowCap, Math.min(highCap, raw));
   } else {
-    raw = 1000 + (accuracy - 75) * 18 - blunders * 55 - mistakes * 14 + outcomeShift;
-    clamped = Math.max(200, Math.min(2600, raw));
+    raw = 1000 + (accuracy - 75) * 24 - blunders * 65 - mistakes * 20 + outcomeShift;
+    clamped = Math.max(150, Math.min(2800, raw));
   }
 
   return Math.round(clamped / 50) * 50;
@@ -122,7 +146,6 @@ export class StockfishEngine {
   async init() {
     if (this.ready) return this.mode;
 
-    // Try loading local single-threaded Stockfish build in ./lib/
     const candidates = [
       "./lib/stockfish-16.1-lite-single.js",
       "./lib/stockfish.js",
@@ -142,7 +165,6 @@ export class StockfishEngine {
       }
     }
 
-    // Graceful fallback so UI/review skeleton stays fully testable before Stockfish files are added
     this.mode = "fallback-heuristic";
     this.ready = true;
     return this.mode;
@@ -212,11 +234,6 @@ export class StockfishEngine {
     }
   }
 
-  /**
-   * Evaluate a single FEN position.
-   * Returns score normalized to WHITE's perspective.
-   * Handles terminal positions (checkmate -> ±M0 / ±1500 for winner, stalemate -> 0).
-   */
   async evaluateFen(fen, depth = 12, meta = {}) {
     await this.init();
     const turn = fen.split(" ")[1] || "w";
@@ -284,7 +301,6 @@ export class StockfishEngine {
       };
     }
 
-    // Material-based fallback when Stockfish binary is not yet placed in /lib
     return this._heuristicEval(fen);
   }
 
@@ -307,10 +323,6 @@ export class StockfishEngine {
     };
   }
 
-  /**
-   * Analyze a full sequence of positions.
-   * Accepts optional game metadata: { depth, whiteElo, blackElo, result, onProgress }
-   */
   async analyzeGame(positions, { depth = 12, whiteElo = null, blackElo = null, result = null, onProgress = () => {} } = {}) {
     await this.init();
     const evals = [];
@@ -327,10 +339,10 @@ export class StockfishEngine {
       onProgress(Math.round(((i + 1) / positions.length) * 100), i + 1, positions.length);
     }
 
-    const whiteAccs = [];
-    const blackAccs = [];
-    const whiteAllAccs = [];
-    const blackAllAccs = [];
+    const whiteEntries = [];
+    const blackEntries = [];
+    const whiteAllEntries = [];
+    const blackAllEntries = [];
     const summary = {
       w: { best: 0, excellent: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
       b: { best: 0, excellent: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
@@ -366,13 +378,14 @@ export class StockfishEngine {
       );
       const classification = classifyMove({ winLoss, isBest, isBook });
       const moveAcc = winDropToAccuracy(winLoss);
+      const entry = { acc: moveAcc, winBefore, winLoss, classification };
 
       if (mover === "w") {
-        whiteAllAccs.push(moveAcc);
-        if (!isBook) whiteAccs.push(moveAcc);
+        whiteAllEntries.push(entry);
+        if (!isBook) whiteEntries.push(entry);
       } else {
-        blackAllAccs.push(moveAcc);
-        if (!isBook) blackAccs.push(moveAcc);
+        blackAllEntries.push(entry);
+        if (!isBook) blackEntries.push(entry);
       }
 
       if (summary[mover][classification] !== undefined) {
@@ -394,10 +407,9 @@ export class StockfishEngine {
       };
     });
 
-    const whiteAccuracy = computeGameAccuracy(whiteAccs.length ? whiteAccs : whiteAllAccs);
-    const blackAccuracy = computeGameAccuracy(blackAccs.length ? blackAccs : blackAllAccs);
+    const whiteAccuracy = computeGameAccuracy(whiteEntries.length ? whiteEntries : whiteAllEntries);
+    const blackAccuracy = computeGameAccuracy(blackEntries.length ? blackEntries : blackAllEntries);
 
-    // Determine game outcome for white/black from PGN Result header (or final checkmate)
     let whiteOutcome = null;
     let blackOutcome = null;
     if (result === "1-0") {
