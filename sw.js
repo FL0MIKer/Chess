@@ -1,4 +1,4 @@
-const CACHE_NAME = "chesslab-static-v4";
+const CACHE_NAME = "chesslab-static-v5";
 const CORE_ASSETS = [
   "./",
   "./index.html",

@@ -523,7 +523,7 @@ button, input, select, textarea {
   align-items: center;
   justify-content: center;
   will-change: transform;
-  transition: transform 0.16s ease-out;
+  transition: transform 0.17s cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 2;
 }
 
@@ -531,7 +531,13 @@ button, input, select, textarea {
   z-index: 4;
 }
 
+.piece-node.piece-moving .piece-img {
+  transform: scale(1.12);
+  transition: transform 0.08s ease-out;
+}
+
 .pieces-layer.no-anim .piece-node,
+.pieces-layer.no-anim .piece-img,
 .piece-node.no-anim {
   transition: none !important;
 }
@@ -542,6 +548,7 @@ button, input, select, textarea {
   object-fit: contain;
   pointer-events: none;
   user-select: none;
+  transition: transform 0.08s ease-out;
 }
 
 .piece-ghost {
@@ -598,19 +605,20 @@ button, input, select, textarea {
 
 .sq-badge {
   position: absolute;
-  top: 2px;
-  right: 2px;
-  width: clamp(18px, 4.6vw, 24px);
-  height: clamp(18px, 4.6vw, 24px);
+  top: 1px;
+  right: 1px;
+  width: clamp(13px, 3.4vw, 17px);
+  height: clamp(13px, 3.4vw, 17px);
   border-radius: 50%;
   display: grid;
   place-items: center;
-  font-size: clamp(10px, 2.6vw, 12px);
+  font-size: clamp(8px, 2.1vw, 10px);
   font-weight: 900;
+  line-height: 1;
   color: #FFFFFF;
   z-index: 6;
-  box-shadow: 0 2px 5px rgba(0,0,0,0.32);
-  border: 1.5px solid #FFFFFF;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+  border: 1px solid #FFFFFF;
   pointer-events: none;
 }
 
