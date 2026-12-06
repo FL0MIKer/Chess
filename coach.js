@@ -3,7 +3,7 @@
  * Gemini NEVER invents moves or evaluates positions on its own.
  * It receives exact Stockfish facts (FEN, played move, best move, eval, SAN PV lines)
  * and translates them into 2-3 clear Russian sentences.
- * Fast responses: thinkingBudget: 0 (with 400 fallback), maxOutputTokens: 350, 12s timeout, fast fail on network errors.
+ * Standard reliable generateContent request: basic generationConfig, 30s AbortController timeout, exact error reporting.
  */
 
 import { formatEval } from "./engine.js";
@@ -23,8 +23,8 @@ const FALLBACK_MODELS = [
   "gemini-2.5-flash",
   "gemini-2.0-flash",
 ];
-const REQUEST_TIMEOUT_MS = 12000;
-const DISCOVERY_TIMEOUT_MS = 5000;
+const REQUEST_TIMEOUT_MS = 30000;
+const DISCOVERY_TIMEOUT_MS = 12000;
 
 // Cache discovered available models per (baseUrl + apiKey)
 const modelListCache = new Map();
@@ -157,33 +157,50 @@ function sleep(ms, signal) {
   });
 }
 
-function shortenError(msg, maxLen = 140) {
+function shortenText(msg, maxLen = 180) {
   const clean = String(msg || "").replace(/\s+/g, " ").trim();
   if (!clean) return "";
   return clean.length > maxLen ? clean.slice(0, maxLen - 1).trimEnd() + "…" : clean;
 }
 
-async function extractApiError(res, model) {
-  let serverMsg = "";
+/**
+ * Parse exact HTTP error from Google/proxy response and log full details to console.error.
+ */
+async function readHttpError(res, model) {
+  let rawBody = "";
+  let errorMessage = "";
   try {
-    const data = await res.json();
-    serverMsg = data?.error?.message || "";
-  } catch {
-    // Response was not JSON
+    rawBody = await res.text();
+    if (rawBody) {
+      try {
+        const data = JSON.parse(rawBody);
+        errorMessage = data?.error?.message || data?.message || "";
+      } catch {
+        // Non-JSON body (e.g. proxy HTML/text)
+        errorMessage = rawBody.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+      }
+    }
+  } catch (readErr) {
+    console.error("[ChessLab Coach] Failed to read error response body:", readErr);
   }
-  if (serverMsg) {
-    return { raw: serverMsg, short: shortenError(serverMsg, 140) };
-  }
-  const fallback = `HTTP ${res.status} (${model})`;
-  return { raw: fallback, short: shortenError(fallback, 140) };
-}
 
-function supportsThinkingConfig(model) {
-  return /gemini-(?:2\.5|3\.|4)/i.test(model);
+  if (!errorMessage) {
+    errorMessage = res.statusText || "Неизвестная ошибка сервера";
+  }
+
+  const formatted = shortenText(`HTTP ${res.status} (${model}): ${errorMessage}`, 180);
+  console.error("[ChessLab Coach] API Error:", {
+    status: res.status,
+    model,
+    message: errorMessage,
+    rawBody: rawBody.slice(0, 600),
+  });
+  return formatted;
 }
 
 /**
- * Fetch wrapper with strict timeout and external AbortSignal support.
+ * Fetch wrapper with 30s timeout and external AbortSignal support.
+ * Only produces "Проверьте VPN или URL" on real network failure (TypeError) or timeout (AbortError).
  */
 async function fetchWithTimeout(url, options = {}, externalSignal = null, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
@@ -206,14 +223,16 @@ async function fetchWithTimeout(url, options = {}, externalSignal = null, timeou
     return await fetch(url, { ...options, signal: controller.signal });
   } catch (err) {
     if (timedOut) {
-      const timeoutErr = new Error("Сервер ИИ не отвечает (проверь VPN или Base URL)");
+      console.error("[ChessLab Coach] Request timeout:", { timeoutMs, err });
+      const timeoutErr = new Error("Таймаут ответа ИИ (30с) — проверьте VPN или URL");
       timeoutErr.isTimeout = true;
       throw timeoutErr;
     }
     if (err?.name === "AbortError") {
       throw err;
     }
-    const netErr = new Error("Нет связи с Gemini API (проверь VPN или Base URL)");
+    console.error("[ChessLab Coach] Network fetch error:", err);
+    const netErr = new Error("Сетевой сбой — проверьте VPN или URL");
     netErr.isNetwork = true;
     throw netErr;
   } finally {
@@ -225,8 +244,8 @@ async function fetchWithTimeout(url, options = {}, externalSignal = null, timeou
 }
 
 /**
- * Query GET {baseUrl}/v1beta/models?key={apiKey} once per (baseUrl, key).
- * Fails fast on network/timeout/401/403 so we don't hang across 3 models.
+ * Query GET {baseUrl}/v1beta/models?key={apiKey} once per (baseUrl, key)
+ * and select available models supporting generateContent.
  */
 async function resolveModelsForKey(baseUrl, apiKey, signal) {
   const cacheKey = `${baseUrl}|${apiKey}`;
@@ -234,25 +253,43 @@ async function resolveModelsForKey(baseUrl, apiKey, signal) {
     return modelListCache.get(cacheKey);
   }
 
-  const res = await fetchWithTimeout(
-    `${baseUrl}/v1beta/models?key=${encodeURIComponent(apiKey)}`,
-    { method: "GET" },
-    signal,
-    DISCOVERY_TIMEOUT_MS
-  );
+  let res;
+  try {
+    res = await fetchWithTimeout(
+      `${baseUrl}/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      { method: "GET" },
+      signal,
+      DISCOVERY_TIMEOUT_MS
+    );
+  } catch (err) {
+    if (err?.name === "AbortError" && !err?.isTimeout) throw err;
+    // Propagate real network/timeout errors directly
+    if (err?.isNetwork || err?.isTimeout) throw err;
+    console.error("[ChessLab Coach] Model discovery failed:", err);
+    return FALLBACK_MODELS;
+  }
 
   if (res.status === 401 || res.status === 403) {
-    const errInfo = await extractApiError(res, "models");
-    const authErr = new Error(errInfo.short);
+    const msg = await readHttpError(res, "models");
+    const authErr = new Error(msg);
     authErr.isAuthOrRegion = true;
     throw authErr;
   }
 
   if (!res.ok) {
+    // Some custom proxies only forward :generateContent and return 404/405 on /models
+    await readHttpError(res, "models");
     return FALLBACK_MODELS;
   }
 
-  const data = await res.json();
+  let data;
+  try {
+    data = await res.json();
+  } catch (parseErr) {
+    console.error("[ChessLab Coach] Invalid JSON from /v1beta/models:", parseErr);
+    return FALLBACK_MODELS;
+  }
+
   const available = (data?.models || [])
     .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
     .map((m) => String(m.name || "").replace(/^models\//, "").trim())
@@ -275,7 +312,6 @@ async function resolveModelsForKey(baseUrl, apiKey, signal) {
     (m) => /^gemini-/i.test(m) && /flash/i.test(m) && !/image|tts|audio|live|thinking|exp|001$/i.test(m)
   );
   if (autoFlash.length) {
-    // Prefer newest version first (reverse lexicographical puts 3.x / 2.5 before 2.0 / 1.5)
     autoFlash.sort().reverse();
     const top = autoFlash.slice(0, 3);
     modelListCache.set(cacheKey, top);
@@ -283,31 +319,6 @@ async function resolveModelsForKey(baseUrl, apiKey, signal) {
   }
 
   return FALLBACK_MODELS;
-}
-
-async function callGenerateContent({ baseUrl, apiKey, model, prompt, useThinkingBudget, signal }) {
-  const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const generationConfig = {
-    temperature: 0.35,
-    maxOutputTokens: 350,
-  };
-  if (useThinkingBudget) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
-  }
-
-  return await fetchWithTimeout(
-    url,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig,
-      }),
-    },
-    signal,
-    REQUEST_TIMEOUT_MS
-  );
 }
 
 /**
@@ -359,7 +370,6 @@ export async function askGeminiCoach(moveData, settings, { signal = null } = {})
       models = await resolveModelsForKey(baseUrl, apiKey, signal);
     } catch (err) {
       if (err?.name === "AbortError" && !err?.isTimeout) throw err;
-      // Network/timeout error means host is unreachable -> abort immediately instead of hanging on more keys
       if (err?.isTimeout || err?.isNetwork) throw err;
       lastError = err;
       continue;
@@ -368,44 +378,56 @@ export async function askGeminiCoach(moveData, settings, { signal = null } = {})
     for (const model of models) {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
+      const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const body = {
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.4,
+          maxOutputTokens: 350,
+        },
+      };
+
       try {
-        let useThinking = supportsThinkingConfig(model);
-        let res = await callGenerateContent({ baseUrl, apiKey, model, prompt, useThinkingBudget: useThinking, signal });
+        const res = await fetchWithTimeout(
+          url,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          },
+          signal,
+          REQUEST_TIMEOUT_MS
+        );
 
-        // If a model rejects thinkingConfig with HTTP 400, retry once without thinkingConfig
-        if (res.status === 400 && useThinking) {
-          const errInfo = await extractApiError(res, model);
-          if (/thinking/i.test(errInfo.raw)) {
-            res = await callGenerateContent({ baseUrl, apiKey, model, prompt, useThinkingBudget: false, signal });
-          } else {
-            lastError = new Error(errInfo.short);
-            continue;
-          }
-        }
-
+        // 503 Service Unavailable -> switch immediately to next model
         if (res.status === 503) {
-          const errInfo = await extractApiError(res, model);
-          lastError = new Error(errInfo.short);
+          lastError = new Error(await readHttpError(res, model));
           continue;
         }
 
         if (res.status === 429) {
-          const errInfo = await extractApiError(res, model);
-          lastError = new Error(errInfo.short);
+          lastError = new Error(await readHttpError(res, model));
           await sleep(700, signal);
           continue;
         }
 
         if (!res.ok) {
-          const errInfo = await extractApiError(res, model);
-          lastError = new Error(errInfo.short);
+          lastError = new Error(await readHttpError(res, model));
           if (res.status === 401 || res.status === 403) {
             break;
           }
           continue;
         }
 
-        const data = await res.json();
+        let data;
+        try {
+          data = await res.json();
+        } catch (parseErr) {
+          console.error("[ChessLab Coach] Invalid JSON response:", parseErr);
+          lastError = new Error(`HTTP ${res.status} (${model}): Некорректный JSON от сервера`);
+          continue;
+        }
+
         const parts = data?.candidates?.[0]?.content?.parts || [];
         const text = parts
           .filter((p) => !p.thought && p.text)
@@ -417,19 +439,18 @@ export async function askGeminiCoach(moveData, settings, { signal = null } = {})
           return { text, model };
         }
 
-        const blockReason = data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason;
-        if (blockReason) {
-          lastError = new Error(shortenError(`Пустой ответ (${blockReason})`, 140));
-        }
+        const blockReason = data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason || "EMPTY";
+        console.error("[ChessLab Coach] Empty response payload:", { model, blockReason, data });
+        lastError = new Error(shortenText(`HTTP ${res.status} (${model}): Пустой ответ (${blockReason})`, 180));
       } catch (err) {
         if (err?.name === "AbortError" && !err?.isTimeout) {
           throw err;
         }
-        // Fail fast on network/timeout instead of hanging 12s × remaining models
         if (err?.isTimeout || err?.isNetwork) {
           throw err;
         }
-        lastError = new Error(shortenError(err?.message || "Ошибка сети при запросе к Gemini", 140));
+        console.error("[ChessLab Coach] Unexpected error:", err);
+        lastError = new Error(shortenText(err?.message || "Неизвестная ошибка при запросе к Gemini", 180));
       }
     }
   }

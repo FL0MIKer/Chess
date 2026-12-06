@@ -10,7 +10,7 @@ import { buildOfflineCoachComment, askGeminiCoach, clearCoachModelCache } from "
 import { STARTER_OPENINGS, srsStore } from "./openings.js";
 import { sound } from "./sound.js";
 
-const APP_VERSION = "v20";
+const APP_VERSION = "v21";
 const SETTINGS_KEY = "chesslab_settings_v1";
 const DEMO_PGN = `[Event "Demo Game"]
 [White "Player_W"]
@@ -36,6 +36,7 @@ const state = {
   reviewSubscreen: "board",   // mobile subscreen: 'board' | 'report'
   openingsSubscreen: "board", // mobile subscreen: 'board' | 'list'
   importModalCloseTimer: null,
+  tabTransitionTimer: null,
   lastBackExitAt: 0,
   allowAppExit: false,
 
@@ -182,12 +183,60 @@ function updateSubscreenUi() {
   // Subscreen controls live inline inside each view (zero topbar overhead)
 }
 
+const TAB_ORDER = {
+  review: 0,
+  openings: 1,
+  settings: 2,
+};
+
+const TAB_TRANSITION_CLASSES = [
+  "tab-leaving",
+  "tab-enter-from-right",
+  "tab-enter-from-left",
+  "tab-leave-to-left",
+  "tab-leave-to-right",
+];
+
+function clearTabTransitions() {
+  if (state.tabTransitionTimer) {
+    clearTimeout(state.tabTransitionTimer);
+    state.tabTransitionTimer = null;
+  }
+  document.querySelectorAll(".tab-view").forEach((v) => {
+    v.classList.remove(...TAB_TRANSITION_CLASSES);
+  });
+}
+
 function switchTab(tab) {
-  if (state.activeTab === tab) return;
+  if (state.activeTab === tab || !(tab in TAB_ORDER)) return;
+
+  const prevTab = state.activeTab;
+  const prevEl = $(`view-${prevTab}`);
+  const nextEl = $(`view-${tab}`);
+  const goingRight = TAB_ORDER[tab] > TAB_ORDER[prevTab];
+
+  clearTabTransitions();
+
   state.activeTab = tab;
   state.lastBackExitAt = 0;
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  document.querySelectorAll(".tab-view").forEach((v) => v.classList.toggle("active", v.id === `view-${tab}`));
+
+  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduceMotion || !prevEl || !nextEl) {
+    document.querySelectorAll(".tab-view").forEach((v) => v.classList.toggle("active", v.id === `view-${tab}`));
+  } else {
+    document.querySelectorAll(".tab-view").forEach((v) => {
+      if (v !== nextEl) v.classList.remove("active");
+    });
+
+    prevEl.classList.add("tab-leaving", goingRight ? "tab-leave-to-left" : "tab-leave-to-right");
+    nextEl.classList.add("active", goingRight ? "tab-enter-from-right" : "tab-enter-from-left");
+
+    state.tabTransitionTimer = setTimeout(() => {
+      clearTabTransitions();
+    }, 260);
+  }
+
   if (tab === "settings") refreshModuleStatus();
 }
 

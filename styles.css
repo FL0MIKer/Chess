@@ -219,16 +219,52 @@ button, input, select, textarea {
   margin: 0 auto;
   flex: 1;
   position: relative;
+  overflow-x: hidden;
 }
 
 .tab-view {
   display: none;
   position: relative;
+  width: 100%;
 }
 
 .tab-view.active {
   display: block;
-  animation: tabViewEnter 0.2s ease-out;
+  z-index: 2;
+}
+
+.tab-view.tab-leaving {
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  pointer-events: none;
+  z-index: 1;
+  will-change: transform, opacity;
+}
+
+.tab-view.tab-enter-from-right,
+.tab-view.tab-enter-from-left {
+  background: var(--bg);
+  will-change: transform;
+}
+
+.tab-view.tab-enter-from-right {
+  animation: tabSlideInFromRight 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tab-view.tab-enter-from-left {
+  animation: tabSlideInFromLeft 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tab-view.tab-leave-to-left {
+  animation: tabSlideOutToLeft 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.tab-view.tab-leave-to-right {
+  animation: tabSlideOutToRight 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .workspace-grid {
@@ -1735,6 +1771,15 @@ button, input, select, textarea {
     overflow: hidden;
   }
 
+  .tab-view.tab-leaving {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
   .workspace-grid {
     flex: 1;
     min-height: 0;
@@ -1881,6 +1926,13 @@ button, input, select, textarea {
 
   .main-content {
     padding: 16px 20px 24px;
+  }
+
+  .tab-view.tab-leaving {
+    top: 16px;
+    left: 20px;
+    right: 20px;
+    width: auto;
   }
 
   .workspace-grid {
@@ -2060,14 +2112,43 @@ button, input, select, textarea {
    Smooth Screen, Subscreen Panel & Toast Transitions
    ========================================================================== */
 
-@keyframes tabViewEnter {
+@keyframes tabSlideInFromRight {
   0% {
-    opacity: 0;
-    transform: translateY(6px);
+    transform: translateX(100%);
   }
   100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes tabSlideInFromLeft {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes tabSlideOutToLeft {
+  0% {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateX(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-30%);
+  }
+}
+
+@keyframes tabSlideOutToRight {
+  0% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(30%);
   }
 }
 
@@ -2122,6 +2203,9 @@ button, input, select, textarea {
 
 @media (prefers-reduced-motion: reduce) {
   .tab-view.active,
+  .tab-view.tab-leaving,
+  .tab-view.tab-enter-from-right,
+  .tab-view.tab-enter-from-left,
   .report-column,
   .openings-list-column,
   .board-column,
