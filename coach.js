@@ -3,7 +3,7 @@
  * Gemini NEVER invents moves or evaluates positions on its own.
  * It receives exact Stockfish facts (FEN, played move, best move, eval, SAN PV lines)
  * and translates them into 2-3 clear Russian sentences.
- * Fast responses: thinkingBudget: 0, maxOutputTokens: 350, 15s AbortController timeout.
+ * Fast responses: thinkingBudget: 0 (with 400 fallback), maxOutputTokens: 350, 12s timeout, fast fail on network errors.
  */
 
 import { formatEval } from "./engine.js";
@@ -14,13 +14,17 @@ const PREFERRED_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-4-hydrogen",
   "gemini-3.8-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
 ];
 const FALLBACK_MODELS = [
-  "gemini-3.5-flash-lite",
-  "gemini-4-hydrogen",
-  "gemini-3.8-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
 ];
-const REQUEST_TIMEOUT_MS = 15000;
+const REQUEST_TIMEOUT_MS = 12000;
+const DISCOVERY_TIMEOUT_MS = 5000;
 
 // Cache discovered available models per (baseUrl + apiKey)
 const modelListCache = new Map();
@@ -168,13 +172,18 @@ async function extractApiError(res, model) {
     // Response was not JSON
   }
   if (serverMsg) {
-    return shortenError(serverMsg, 140);
+    return { raw: serverMsg, short: shortenError(serverMsg, 140) };
   }
-  return shortenError(`HTTP ${res.status} (${model})`, 140);
+  const fallback = `HTTP ${res.status} (${model})`;
+  return { raw: fallback, short: shortenError(fallback, 140) };
+}
+
+function supportsThinkingConfig(model) {
+  return /gemini-(?:2\.5|3\.|4)/i.test(model);
 }
 
 /**
- * Fetch wrapper with 15s timeout and external AbortSignal support.
+ * Fetch wrapper with strict timeout and external AbortSignal support.
  */
 async function fetchWithTimeout(url, options = {}, externalSignal = null, timeoutMs = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
@@ -197,11 +206,16 @@ async function fetchWithTimeout(url, options = {}, externalSignal = null, timeou
     return await fetch(url, { ...options, signal: controller.signal });
   } catch (err) {
     if (timedOut) {
-      const timeoutErr = new Error("Таймаут ответа ИИ (15 сек)");
+      const timeoutErr = new Error("Сервер ИИ не отвечает (проверь VPN или Base URL)");
       timeoutErr.isTimeout = true;
       throw timeoutErr;
     }
-    throw err;
+    if (err?.name === "AbortError") {
+      throw err;
+    }
+    const netErr = new Error("Нет связи с Gemini API (проверь VPN или Base URL)");
+    netErr.isNetwork = true;
+    throw netErr;
   } finally {
     clearTimeout(timer);
     if (externalSignal) {
@@ -211,8 +225,8 @@ async function fetchWithTimeout(url, options = {}, externalSignal = null, timeou
 }
 
 /**
- * Query GET {baseUrl}/v1beta/models?key={apiKey} once per (baseUrl, key)
- * and return available preferred models supporting generateContent.
+ * Query GET {baseUrl}/v1beta/models?key={apiKey} once per (baseUrl, key).
+ * Fails fast on network/timeout/401/403 so we don't hang across 3 models.
  */
 async function resolveModelsForKey(baseUrl, apiKey, signal) {
   const cacheKey = `${baseUrl}|${apiKey}`;
@@ -220,46 +234,80 @@ async function resolveModelsForKey(baseUrl, apiKey, signal) {
     return modelListCache.get(cacheKey);
   }
 
-  try {
-    const res = await fetchWithTimeout(
-      `${baseUrl}/v1beta/models?key=${encodeURIComponent(apiKey)}`,
-      { method: "GET" },
-      signal,
-      8000
-    );
-    if (!res.ok) {
-      return FALLBACK_MODELS;
-    }
+  const res = await fetchWithTimeout(
+    `${baseUrl}/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+    { method: "GET" },
+    signal,
+    DISCOVERY_TIMEOUT_MS
+  );
 
-    const data = await res.json();
-    const available = (data?.models || [])
-      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
-      .map((m) => String(m.name || "").replace(/^models\//, "").trim())
-      .filter(Boolean);
+  if (res.status === 401 || res.status === 403) {
+    const errInfo = await extractApiError(res, "models");
+    const authErr = new Error(errInfo.short);
+    authErr.isAuthOrRegion = true;
+    throw authErr;
+  }
 
-    if (!available.length) {
-      return FALLBACK_MODELS;
-    }
-
-    const availableSet = new Set(available);
-    const matched = PREFERRED_MODELS.filter((m) => availableSet.has(m));
-
-    if (matched.length) {
-      modelListCache.set(cacheKey, matched);
-      return matched;
-    }
-
-    const fallbackAuto = available.find((m) => /gemini.*flash/i.test(m) && !/image|tts|audio/i.test(m))
-      || available.find((m) => /^gemini-/i.test(m) && !/embedding|image|tts|audio/i.test(m));
-
-    const result = fallbackAuto ? [fallbackAuto, ...FALLBACK_MODELS] : FALLBACK_MODELS;
-    const deduped = [...new Set(result)];
-    modelListCache.set(cacheKey, deduped);
-    return deduped;
-  } catch (err) {
-    if (err?.name === "AbortError" && !err?.isTimeout) throw err;
+  if (!res.ok) {
     return FALLBACK_MODELS;
   }
+
+  const data = await res.json();
+  const available = (data?.models || [])
+    .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+    .map((m) => String(m.name || "").replace(/^models\//, "").trim())
+    .filter(Boolean);
+
+  if (!available.length) {
+    return FALLBACK_MODELS;
+  }
+
+  const availableSet = new Set(available);
+  const matched = PREFERRED_MODELS.filter((m) => availableSet.has(m));
+
+  if (matched.length) {
+    const top = matched.slice(0, 3);
+    modelListCache.set(cacheKey, top);
+    return top;
+  }
+
+  const autoFlash = available.filter(
+    (m) => /^gemini-/i.test(m) && /flash/i.test(m) && !/image|tts|audio|live|thinking|exp|001$/i.test(m)
+  );
+  if (autoFlash.length) {
+    // Prefer newest version first (reverse lexicographical puts 3.x / 2.5 before 2.0 / 1.5)
+    autoFlash.sort().reverse();
+    const top = autoFlash.slice(0, 3);
+    modelListCache.set(cacheKey, top);
+    return top;
+  }
+
+  return FALLBACK_MODELS;
+}
+
+async function callGenerateContent({ baseUrl, apiKey, model, prompt, useThinkingBudget, signal }) {
+  const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const generationConfig = {
+    temperature: 0.35,
+    maxOutputTokens: 350,
+  };
+  if (useThinkingBudget) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+
+  return await fetchWithTimeout(
+    url,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig,
+      }),
+    },
+    signal,
+    REQUEST_TIMEOUT_MS
+  );
 }
 
 /**
@@ -306,50 +354,51 @@ export async function askGeminiCoach(moveData, settings, { signal = null } = {})
     const apiKey = rawKey.trim();
     if (!apiKey) continue;
 
-    const models = await resolveModelsForKey(baseUrl, apiKey, signal);
+    let models;
+    try {
+      models = await resolveModelsForKey(baseUrl, apiKey, signal);
+    } catch (err) {
+      if (err?.name === "AbortError" && !err?.isTimeout) throw err;
+      // Network/timeout error means host is unreachable -> abort immediately instead of hanging on more keys
+      if (err?.isTimeout || err?.isNetwork) throw err;
+      lastError = err;
+      continue;
+    }
 
     for (const model of models) {
       if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
-      const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const generationConfig = {
-        temperature: 0.35,
-        maxOutputTokens: 350,
-        thinkingConfig: { thinkingBudget: 0 },
-      };
-
       try {
-        const res = await fetchWithTimeout(
-          url,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ role: "user", parts: [{ text: prompt }] }],
-              generationConfig,
-            }),
-          },
-          signal,
-          REQUEST_TIMEOUT_MS
-        );
+        let useThinking = supportsThinkingConfig(model);
+        let res = await callGenerateContent({ baseUrl, apiKey, model, prompt, useThinkingBudget: useThinking, signal });
 
-        // 503 Service Unavailable -> switch immediately to next model
+        // If a model rejects thinkingConfig with HTTP 400, retry once without thinkingConfig
+        if (res.status === 400 && useThinking) {
+          const errInfo = await extractApiError(res, model);
+          if (/thinking/i.test(errInfo.raw)) {
+            res = await callGenerateContent({ baseUrl, apiKey, model, prompt, useThinkingBudget: false, signal });
+          } else {
+            lastError = new Error(errInfo.short);
+            continue;
+          }
+        }
+
         if (res.status === 503) {
-          const msg = await extractApiError(res, model);
-          lastError = new Error(msg);
+          const errInfo = await extractApiError(res, model);
+          lastError = new Error(errInfo.short);
           continue;
         }
 
         if (res.status === 429) {
-          const msg = await extractApiError(res, model);
-          lastError = new Error(msg);
-          await sleep(900, signal);
+          const errInfo = await extractApiError(res, model);
+          lastError = new Error(errInfo.short);
+          await sleep(700, signal);
           continue;
         }
 
         if (!res.ok) {
-          const msg = await extractApiError(res, model);
-          lastError = new Error(msg);
+          const errInfo = await extractApiError(res, model);
+          lastError = new Error(errInfo.short);
           if (res.status === 401 || res.status === 403) {
             break;
           }
@@ -374,6 +423,10 @@ export async function askGeminiCoach(moveData, settings, { signal = null } = {})
         }
       } catch (err) {
         if (err?.name === "AbortError" && !err?.isTimeout) {
+          throw err;
+        }
+        // Fail fast on network/timeout instead of hanging 12s × remaining models
+        if (err?.isTimeout || err?.isNetwork) {
           throw err;
         }
         lastError = new Error(shortenError(err?.message || "Ошибка сети при запросе к Gemini", 140));

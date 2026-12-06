@@ -284,23 +284,19 @@
           <!-- Profile & Chess.com -->
           <div class="card">
             <h2>Профиль Chess.com</h2>
-            <p class="muted-text">Используется открытый бесплатный API Chess.com (логин и пароль не нужны).</p>
             <label class="field">
               <span>Никнейм на Chess.com</span>
               <input id="setChessUsername" type="text" placeholder="Например: MagnusCarlsen" autocomplete="off" />
             </label>
-            <button id="btnSaveProfile" class="btn-primary-3d btn-full">Сохранить и проверить</button>
+            <button id="btnSaveProfile" class="btn-primary-3d btn-full">Сохранить</button>
             <button id="btnOpenImport" class="btn-secondary btn-full" type="button">Импорт партии (Chess.com / PGN)</button>
           </div>
 
-          <!-- Appearance & Audio -->
+          <!-- Appearance, Audio & Engine Depth -->
           <div class="card">
-            <h2>Оформление, доска и звук</h2>
+            <h2>Оформление</h2>
             <div class="setting-row">
-              <div>
-                <strong>Тема интерфейса</strong>
-                <div class="muted-xs">Тёмная или светлая</div>
-              </div>
+              <strong>Тема</strong>
               <select id="setTheme" class="select-input">
                 <option value="dark">Тёмная</option>
                 <option value="light">Светлая</option>
@@ -308,26 +304,20 @@
             </div>
 
             <div class="setting-row">
-              <div>
-                <strong>Набор фигур (SVG)</strong>
-                <div class="muted-xs">Локальные из папки <code>pieces/</code> или стиль с fallback</div>
-              </div>
+              <strong>Набор фигур</strong>
               <select id="setPieceSet" class="select-input">
                 <option value="local">Папка pieces/ (авто)</option>
-                <option value="fresca">Fresca (минимализм, Neo-стиль)</option>
-                <option value="maestro">Maestro (чёткий)</option>
-                <option value="merida">Merida (классика)</option>
-                <option value="alpha">Alpha (плоский)</option>
+                <option value="fresca">Fresca</option>
+                <option value="maestro">Maestro</option>
+                <option value="merida">Merida</option>
+                <option value="alpha">Alpha</option>
                 <option value="cburnett">Cburnett</option>
                 <option value="california">California</option>
               </select>
             </div>
 
             <div class="setting-row">
-              <div>
-                <strong>Тактильный звук (Web Audio)</strong>
-                <div class="muted-xs">Щелчки хода, взятия, шаха и рокировки</div>
-              </div>
+              <strong>Звук ходов</strong>
               <div class="inline-row">
                 <button id="btnTestSound" class="btn-chip">Тест</button>
                 <label class="switch">
@@ -353,36 +343,32 @@
           <!-- Hybrid AI Coach (Gemini API) -->
           <div class="card">
             <h2>ИИ-тренер (Gemini API)</h2>
-            <p class="muted-text">
-              Ключи хранятся только локально в <code>localStorage</code>. Нейросеть получает точные расчёты от Stockfish и лишь формулирует понятное объяснение на русском.
-            </p>
             <label class="field">
-              <span>API-ключи Gemini (по одному в строке для ротации при 429)</span>
-              <textarea id="setGeminiKeys" rows="3" placeholder="AIzaSy..."></textarea>
+              <span>API-ключ Gemini</span>
+              <textarea id="setGeminiKeys" rows="2" placeholder="AIzaSy..."></textarea>
             </label>
             <label class="field">
-              <span>Каскад моделей (через запятую)</span>
-              <input id="setGeminiModels" type="text" value="gemini-4-hydrogen, gemini-3.8-flash, gemini-3.7-flash, gemini-3.5-flash-lite" />
-            </label>
-            <label class="field">
-              <span>Custom Base URL (опционально, для своего прокси)</span>
+              <span>Custom Base URL (опционально)</span>
               <input id="setGeminiBaseUrl" type="url" placeholder="https://generativelanguage.googleapis.com" />
             </label>
-            <button id="btnSaveAi" class="btn-primary-3d btn-full">Сохранить настройки ИИ</button>
+            <button id="btnSaveAi" class="btn-primary-3d btn-full">Сохранить</button>
           </div>
 
-          <!-- Data Backup & Engine Status -->
-          <div class="card">
-            <h2>Данные и статус модулей</h2>
-            <div id="moduleStatusList" class="status-list"></div>
-            <div class="backup-actions">
-              <button id="btnExportJson" class="btn-secondary">Экспорт прогресса (.json)</button>
-              <label class="btn-secondary file-label">
-                Импорт (.json)
-                <input id="inputImportJson" type="file" accept=".json" hidden />
-              </label>
+          <!-- Technical Diagnostics & Backup Spoiler (collapsed by default) -->
+          <details class="card settings-spoiler">
+            <summary class="spoiler-summary">Диагностика и сброс</summary>
+            <div class="spoiler-body">
+              <div id="moduleStatusList" class="status-list"></div>
+              <div class="backup-actions">
+                <button id="btnExportJson" class="btn-secondary">Экспорт прогресса (.json)</button>
+                <label class="btn-secondary file-label">
+                  Импорт (.json)
+                  <input id="inputImportJson" type="file" accept=".json" hidden />
+                </label>
+              </div>
+              <button id="btnClearAppCache" class="btn-secondary btn-full" type="button">Сбросить кэш и обновить</button>
             </div>
-          </div>
+          </details>
         </div>
       </section>
 

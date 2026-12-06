@@ -10,6 +10,7 @@ import { buildOfflineCoachComment, askGeminiCoach, clearCoachModelCache } from "
 import { STARTER_OPENINGS, srsStore } from "./openings.js";
 import { sound } from "./sound.js";
 
+const APP_VERSION = "v20";
 const SETTINGS_KEY = "chesslab_settings_v1";
 const DEMO_PGN = `[Event "Demo Game"]
 [White "Player_W"]
@@ -89,7 +90,16 @@ async function bootstrap() {
   refreshModuleStatus();
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    let reloadedForSw = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (reloadedForSw) return;
+      reloadedForSw = true;
+      window.location.reload();
+    });
+    navigator.serviceWorker
+      .register("./sw.js", { updateViaCache: "none" })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
   }
 }
 
@@ -1483,6 +1493,24 @@ function bindSettingsControls() {
     }
     e.target.value = "";
   });
+
+  $("btnClearAppCache").addEventListener("click", async () => {
+    try {
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+      clearCoachModelCache();
+      showToast("Кэш очищен, перезагружаю...");
+      setTimeout(() => window.location.reload(), 350);
+    } catch {
+      window.location.reload();
+    }
+  });
 }
 
 async function refreshModuleStatus() {
@@ -1495,6 +1523,7 @@ async function refreshModuleStatus() {
   } catch {}
 
   const items = [
+    ["Версия приложения", APP_VERSION],
     ["Stockfish (lib/)", mode === "local-worker" ? "✅ Локальный Web Worker" : "⚠️ Не найден (демо-режим)"],
     ["Фигуры (pieces/)", hasLocalPiece ? "✅ 12 локальных SVG" : "ℹ️ Авто-fallback (Fresca SVG)"],
     ["Позиций в повторе ошибок", `${srsStore.cards.length} (к повтору: ${srsStore.getDueCards().length})`],
