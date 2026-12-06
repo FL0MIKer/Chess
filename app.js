@@ -1321,12 +1321,10 @@ function bindSettingsControls() {
 
   $("btnSaveAi").addEventListener("click", () => {
     state.settings.geminiKeys = $("setGeminiKeys").value
-      .split(/?
-/)
+      .split(/\r?\n/)
       .map((k) => k.trim())
       .filter(Boolean)
-      .join("
-");
+      .join("\n");
     state.settings.geminiBaseUrl = $("setGeminiBaseUrl").value.trim().replace(/\/+$/, "");
     $("setGeminiKeys").value = state.settings.geminiKeys;
     $("setGeminiBaseUrl").value = state.settings.geminiBaseUrl;
