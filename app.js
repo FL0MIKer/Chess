@@ -215,10 +215,17 @@ function loadPgnIntoReview(pgnText, fallbackMeta = {}) {
   }
 
   const headers = chess.header();
+  const parseElo = (val) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n > 100 ? n : null;
+  };
   state.meta = {
     white: headers.White || fallbackMeta.white || "Белые",
     black: headers.Black || fallbackMeta.black || "Чёрные",
     event: headers.Event || fallbackMeta.event || "Партия",
+    whiteElo: parseElo(headers.WhiteElo) ?? parseElo(fallbackMeta.whiteElo),
+    blackElo: parseElo(headers.BlackElo) ?? parseElo(fallbackMeta.blackElo),
+    result: headers.Result && headers.Result !== "*" ? headers.Result : (fallbackMeta.result || null),
   };
 
   const verboseMoves = chess.history({ verbose: true });
@@ -361,7 +368,7 @@ function uciLineToSan(startFen, uciList, maxPlies = 5) {
 }
 
 function updateEvalBar(cpWhite, mateWhite = null) {
-  const winPct = cpToWinPercent(cpWhite);
+  const winPct = cpToWinPercent(cpWhite, mateWhite);
   $("evalBarWhite").style.height = `${winPct.toFixed(1)}%`;
   $("evalBarLabel").textContent = formatEval(cpWhite, mateWhite).replace("+", "");
   $("coachEvalPill").textContent = formatEval(cpWhite, mateWhite);
@@ -557,7 +564,7 @@ function renderEvalChart() {
 
   const pts = state.positions.map((pos, i) => {
     const x = (i / (n - 1)) * W;
-    const win = cpToWinPercent(pos.evalCp ?? 0);
+    const win = cpToWinPercent(pos.evalCp ?? 0, pos.evalMate);
     const y = H - (win / 100) * H;
     return { x, y, i, cls: pos.classification };
   });
@@ -635,6 +642,9 @@ async function runFullGameAnalysis() {
   try {
     const report = await engine.analyzeGame(state.positions, {
       depth: Number(state.settings.engineDepth) || 12,
+      whiteElo: state.meta.whiteElo,
+      blackElo: state.meta.blackElo,
+      result: state.meta.result,
       onProgress: (pct, cur, total) => {
         $("analysisPercent").textContent = `${pct}%`;
         $("analysisProgressBar").style.width = `${pct}%`;
@@ -861,9 +871,13 @@ async function fetchChessComGames(username) {
       `;
       row.addEventListener("click", () => {
         if (!g.pgn) return showToast("У этой партии нет PGN");
+        const pgnRes = g.white?.result === "win" ? "1-0" : g.black?.result === "win" ? "0-1" : "1/2-1/2";
         loadPgnIntoReview(g.pgn, {
           white: g.white?.username,
           black: g.black?.username,
+          whiteElo: g.white?.rating,
+          blackElo: g.black?.rating,
+          result: pgnRes,
           event: `Chess.com ${g.time_class || ""}`,
         });
         $("importModal").hidden = true;

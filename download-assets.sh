@@ -10,7 +10,7 @@ for p in wP wN wB wR wQ wK bP bN bB bR bQ bK; do
 done
 
 echo "Скачиваю деревянные звуки фигур (Lichess standard)..."
-for s in Move.mp3 Capture.mp3 GenericNotify.mp3 Confirmation.mp3 Error.mp3; do
+for s in Move.mp3 Capture.mp3 Confirmation.mp3 Error.mp3; do
   curl -fsSL "https://raw.githubusercontent.com/lichess-org/lila/master/public/sound/standard/${s}" -o "sounds/${s}"
 done
 

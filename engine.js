@@ -1,36 +1,103 @@
 /**
  * engine.js — Single-threaded Stockfish.js Web Worker wrapper (GitHub Pages compatible, no COOP/COEP)
- * Includes Win% conversion, terminal checkmate/stalemate handling, Chess.com-style move classification, and accuracy math.
+ * - Chess.com-style Win% logistic curve & move classification thresholds
+ * - Stricter CAPS2-inspired accuracy (weighted + harmonic mean, excluding book moves)
+ * - Realistic Estimated Game Rating anchored to PGN Elo (or 1000 fallback) + blunder/result adjustments
  */
 
 /**
- * Convert centipawns (from White's perspective) to Win% [0..100]
+ * Convert centipawns / mate (from White's perspective) to Win% [0..100]
  */
-export function cpToWinPercent(cp) {
-  const clamped = Math.max(-1500, Math.min(1500, cp));
+export function cpToWinPercent(cp, mate = null) {
+  if (mate !== null && mate !== undefined) {
+    const isWhiteWin = mate === 0 ? cp > 0 : mate > 0;
+    return isWhiteWin ? 100 : 0;
+  }
+  const clamped = Math.max(-10000, Math.min(10000, cp ?? 0));
   return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
 }
 
 /**
- * Convert Win% drop of the moving side into move accuracy [0..100]
+ * Convert Win% loss of the moving side into per-move accuracy [0..100]
  */
-export function winDropToAccuracy(winDrop) {
-  const drop = Math.max(0, winDrop);
-  const raw = 103.1668 * Math.exp(-0.04354 * drop) - 3.1669;
+export function winDropToAccuracy(winLoss) {
+  const loss = Math.max(0, winLoss);
+  const raw = 103.1668 * Math.exp(-0.04354 * loss) - 3.1669;
   return Math.max(0, Math.min(100, raw));
 }
 
 /**
- * Classify a move by Win% drop and whether it matched the engine's top choice
+ * Classify a move strictly by Win% loss (Chess.com-calibrated thresholds)
  */
-export function classifyMove({ winDrop, isBest, isBook }) {
+export function classifyMove({ winLoss, isBest, isBook }) {
   if (isBook) return "book";
-  if (isBest || winDrop <= 1.2) return "best";
-  if (winDrop <= 3.5) return "excellent";
-  if (winDrop <= 6.5) return "good";
-  if (winDrop <= 11.5) return "inaccuracy";
-  if (winDrop <= 20) return "mistake";
+  if (isBest || winLoss <= 0.5) return "best";
+  if (winLoss <= 2.0) return "excellent";
+  if (winLoss <= 5.0) return "good";
+  if (winLoss <= 10.0) return "inaccuracy";
+  if (winLoss <= 20.0) return "mistake";
   return "blunder";
+}
+
+/**
+ * Stricter CAPS2-style game accuracy:
+ * 50% volatility-weighted mean (sharp drops weigh heavier) + 50% harmonic mean
+ */
+export function computeGameAccuracy(moveAccs) {
+  if (!moveAccs || !moveAccs.length) return 0;
+
+  let weightedSum = 0;
+  let weightTotal = 0;
+  let invSum = 0;
+
+  for (const acc of moveAccs) {
+    const clamped = Math.max(0, Math.min(100, acc));
+    const dropRatio = (100 - clamped) / 100;
+    const weight = 1 + 1.5 * dropRatio * dropRatio;
+    weightedSum += clamped * weight;
+    weightTotal += weight;
+    invSum += 1 / Math.max(12, clamped);
+  }
+
+  const weightedMean = weightedSum / weightTotal;
+  const harmonicMean = moveAccs.length / invSum;
+  return Number((0.5 * weightedMean + 0.5 * harmonicMean).toFixed(1));
+}
+
+/**
+ * Realistic Chess.com-style estimated game rating (rounded to nearest 50).
+ * Anchors to average game Elo when WhiteElo/BlackElo exist in PGN; otherwise anchors at 1000.
+ */
+export function estimateGameRating({ accuracy, blunders = 0, mistakes = 0, myElo = null, oppElo = null, outcome = null }) {
+  const validMy = Number.isFinite(myElo) && myElo > 100 ? myElo : null;
+  const validOpp = Number.isFinite(oppElo) && oppElo > 100 ? oppElo : null;
+  const hasElo = validMy !== null || validOpp !== null;
+
+  let base = 1000;
+  if (validMy !== null && validOpp !== null) {
+    base = 0.5 * (validMy + validOpp);
+  } else if (validMy !== null) {
+    base = validMy;
+  } else if (validOpp !== null) {
+    base = validOpp;
+  }
+
+  const expectedAcc = Math.max(65, Math.min(92, 62 + base / 85));
+  const outcomeShift = outcome === "win" ? 120 : outcome === "loss" ? -120 : 0;
+
+  let raw;
+  let clamped;
+  if (hasElo) {
+    raw = base + (accuracy - expectedAcc) * 18 - blunders * 35 - mistakes * 10 + outcomeShift;
+    const lowCap = Math.max(100, base - 500);
+    const highCap = Math.min(2900, base + 700);
+    clamped = Math.max(lowCap, Math.min(highCap, raw));
+  } else {
+    raw = 1000 + (accuracy - 75) * 18 - blunders * 55 - mistakes * 14 + outcomeShift;
+    clamped = Math.max(200, Math.min(2600, raw));
+  }
+
+  return Math.round(clamped / 50) * 50;
 }
 
 export function formatEval(cp, mate = null) {
@@ -190,7 +257,6 @@ export class StockfishEngine {
 
       if (raw.mate !== null) {
         if (raw.mate === 0) {
-          // Side to move is checkmated -> opposite side won
           cpWhite = turn === "b" ? 1500 : -1500;
           mateWhite = 0;
         } else {
@@ -200,7 +266,6 @@ export class StockfishEngine {
       } else if (raw.cp !== null) {
         cpWhite = raw.cp * sign;
       } else if (raw.isNone) {
-        // Terminal position where Stockfish returned bestmove (none) without a score line
         if (meta.inCheck || isCheckmate) {
           cpWhite = turn === "b" ? 1500 : -1500;
           mateWhite = 0;
@@ -243,9 +308,10 @@ export class StockfishEngine {
   }
 
   /**
-   * Analyze a full sequence of positions (array of { fen, san, uci, color, isCheckmate, isStalemate, inCheck })
+   * Analyze a full sequence of positions.
+   * Accepts optional game metadata: { depth, whiteElo, blackElo, result, onProgress }
    */
-  async analyzeGame(positions, { depth = 12, onProgress = () => {} } = {}) {
+  async analyzeGame(positions, { depth = 12, whiteElo = null, blackElo = null, result = null, onProgress = () => {} } = {}) {
     await this.init();
     const evals = [];
 
@@ -263,6 +329,8 @@ export class StockfishEngine {
 
     const whiteAccs = [];
     const blackAccs = [];
+    const whiteAllAccs = [];
+    const blackAllAccs = [];
     const summary = {
       w: { best: 0, excellent: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
       b: { best: 0, excellent: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
@@ -283,23 +351,30 @@ export class StockfishEngine {
 
       const prev = evals[idx - 1];
       const mover = pos.color; // 'w' or 'b'
-      const winBeforeWhite = cpToWinPercent(prev.cpWhite);
-      const winAfterWhite = cpToWinPercent(cur.cpWhite);
 
-      const winBeforeMover = mover === "w" ? winBeforeWhite : 100 - winBeforeWhite;
-      const winAfterMover = mover === "w" ? winAfterWhite : 100 - winAfterWhite;
-      const winDrop = Math.max(0, winBeforeMover - winAfterMover);
+      const winBeforeWhite = cpToWinPercent(prev.cpWhite, prev.mateWhite);
+      const winAfterWhite = cpToWinPercent(cur.cpWhite, cur.mateWhite);
 
-      const isBook = idx <= 4 && winDrop <= 3;
+      const winBefore = mover === "w" ? winBeforeWhite : 100 - winBeforeWhite;
+      const winAfter = mover === "w" ? winAfterWhite : 100 - winAfterWhite;
+      const winLoss = Math.max(0, winBefore - winAfter);
+
+      const isBook = idx <= 4 && winLoss <= 3.0;
       const isBest = Boolean(
         (prev.bestUci && prev.bestUci === pos.uci) ||
         (cur.mateWhite === 0 && ((mover === "w" && cur.cpWhite > 0) || (mover === "b" && cur.cpWhite < 0)))
       );
-      const classification = classifyMove({ winDrop, isBest, isBook });
-      const acc = winDropToAccuracy(winDrop);
+      const classification = classifyMove({ winLoss, isBest, isBook });
+      const moveAcc = winDropToAccuracy(winLoss);
 
-      if (mover === "w") whiteAccs.push(acc);
-      else blackAccs.push(acc);
+      if (mover === "w") {
+        whiteAllAccs.push(moveAcc);
+        if (!isBook) whiteAccs.push(moveAcc);
+      } else {
+        blackAllAccs.push(moveAcc);
+        if (!isBook) blackAccs.push(moveAcc);
+      }
+
       if (summary[mover][classification] !== undefined) {
         summary[mover][classification]++;
       }
@@ -313,24 +388,66 @@ export class StockfishEngine {
         bestUci: prev.bestUci,
         punishmentPv: cur.pv,
         bestPv: prev.pv,
-        winDrop: Number(winDrop.toFixed(1)),
+        winDrop: Number(winLoss.toFixed(1)),
+        moveAcc: Number(moveAcc.toFixed(1)),
         classification,
       };
     });
 
-    const avg = (arr) => (arr.length ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)) : 0);
-    const whiteAccuracy = avg(whiteAccs);
-    const blackAccuracy = avg(blackAccs);
+    const whiteAccuracy = computeGameAccuracy(whiteAccs.length ? whiteAccs : whiteAllAccs);
+    const blackAccuracy = computeGameAccuracy(blackAccs.length ? blackAccs : blackAllAccs);
 
-    const estRating = (acc) => Math.round(Math.max(250, Math.min(2600, 200 + acc * 21)));
+    // Determine game outcome for white/black from PGN Result header (or final checkmate)
+    let whiteOutcome = null;
+    let blackOutcome = null;
+    if (result === "1-0") {
+      whiteOutcome = "win";
+      blackOutcome = "loss";
+    } else if (result === "0-1") {
+      whiteOutcome = "loss";
+      blackOutcome = "win";
+    } else if (result === "1/2-1/2") {
+      whiteOutcome = "draw";
+      blackOutcome = "draw";
+    } else {
+      const last = analyzedMoves[analyzedMoves.length - 1];
+      if (last?.isCheckmate) {
+        whiteOutcome = last.color === "w" ? "win" : "loss";
+        blackOutcome = last.color === "b" ? "win" : "loss";
+      } else if (last?.isStalemate) {
+        whiteOutcome = "draw";
+        blackOutcome = "draw";
+      }
+    }
+
+    const parsedWhiteElo = whiteElo ? Number(whiteElo) : null;
+    const parsedBlackElo = blackElo ? Number(blackElo) : null;
+
+    const whiteEstRating = estimateGameRating({
+      accuracy: whiteAccuracy,
+      blunders: summary.w.blunder,
+      mistakes: summary.w.mistake,
+      myElo: parsedWhiteElo,
+      oppElo: parsedBlackElo,
+      outcome: whiteOutcome,
+    });
+
+    const blackEstRating = estimateGameRating({
+      accuracy: blackAccuracy,
+      blunders: summary.b.blunder,
+      mistakes: summary.b.mistake,
+      myElo: parsedBlackElo,
+      oppElo: parsedWhiteElo,
+      outcome: blackOutcome,
+    });
 
     return {
       engineMode: this.mode,
       moves: analyzedMoves,
       whiteAccuracy,
       blackAccuracy,
-      whiteEstRating: estRating(whiteAccuracy),
-      blackEstRating: estRating(blackAccuracy),
+      whiteEstRating,
+      blackEstRating,
       summary,
     };
   }

@@ -18,7 +18,7 @@ foreach ($p in $pieces) {
   Invoke-WebRequest -Uri $url -OutFile ".\pieces\$p.svg"
 }
 
-$sounds = @("Move.mp3","Capture.mp3","GenericNotify.mp3","Confirmation.mp3","Error.mp3")
+$sounds = @("Move.mp3","Capture.mp3","Confirmation.mp3","Error.mp3")
 Write-Host "Скачиваю деревянные звуки фигур (Lichess standard)..." -ForegroundColor Green
 foreach ($s in $sounds) {
   $url = "https://raw.githubusercontent.com/lichess-org/lila/master/public/sound/standard/$s"
