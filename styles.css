@@ -620,14 +620,16 @@ button, input, select, textarea {
 
 .eval-bar-label {
   position: absolute;
-  left: 50%;
+  left: 0;
   bottom: 4px;
-  transform: translateX(-50%);
-  font-size: 8px;
+  width: 100%;
+  text-align: center;
+  font-size: 9px;
+  letter-spacing: -0.4px;
   font-weight: 800;
   color: #262421;
   background: rgba(255, 255, 255, 0.82);
-  padding: 1px 2px;
+  padding: 1px 0;
   border-radius: 3px;
   pointer-events: none;
   white-space: nowrap;

@@ -92,36 +92,22 @@ export function computeGameAccuracy(moveEntries) {
  * Anchors to average game Elo when WhiteElo/BlackElo exist in PGN; otherwise anchors at 1000.
  * Clean play can rise +400..+650 above base; collapses can drop down to 150..300.
  */
-export function estimateGameRating({ accuracy, blunders = 0, mistakes = 0, myElo = null, oppElo = null, outcome = null }) {
+export function estimateGameRating({ accuracy, myElo = null, oppElo = null }) {
   const validMy = Number.isFinite(myElo) && myElo > 100 ? myElo : null;
   const validOpp = Number.isFinite(oppElo) && oppElo > 100 ? oppElo : null;
-  const hasElo = validMy !== null || validOpp !== null;
 
-  let base = 1000;
+  let baseElo = 1000;
   if (validMy !== null && validOpp !== null) {
-    base = 0.5 * (validMy + validOpp);
+    baseElo = 0.5 * (validMy + validOpp);
   } else if (validMy !== null) {
-    base = validMy;
+    baseElo = validMy;
   } else if (validOpp !== null) {
-    base = validOpp;
+    baseElo = validOpp;
   }
 
-  const expectedAcc = Math.max(64, Math.min(92, 62 + base / 85));
-  const outcomeShift = outcome === "win" ? 200 : outcome === "loss" ? -220 : 0;
-
-  let raw;
-  let clamped;
-  if (hasElo) {
-    raw = base + (accuracy - expectedAcc) * 26 - blunders * 45 - mistakes * 18 + outcomeShift;
-    const lowCap = Math.max(150, base - 600);
-    const highCap = Math.min(3000, base + 700);
-    clamped = Math.max(lowCap, Math.min(highCap, raw));
-  } else {
-    raw = 1000 + (accuracy - 75) * 24 - blunders * 65 - mistakes * 20 + outcomeShift;
-    clamped = Math.max(150, Math.min(2800, raw));
-  }
-
-  return Math.round(clamped / 50) * 50;
+  const perfDelta = Math.max(-450, Math.min(600, (accuracy - 65) * 15));
+  const clampedStep = Math.max(4, Math.min(60, (baseElo + perfDelta) / 50));
+  return Math.round(clampedStep) * 50;
 }
 
 export function formatEval(cp, mate = null) {
@@ -140,6 +126,7 @@ export class StockfishEngine {
     this.ready = false;
     this.mode = "uninitialized"; // 'local-worker' | 'fallback-heuristic'
     this._currentResolve = null;
+    this._readyResolve = null;
     this._latestInfo = null;
   }
 
@@ -202,6 +189,13 @@ export class StockfishEngine {
 
   _handleMessage(raw) {
     const line = typeof raw === "string" ? raw : String(raw || "");
+
+    if (line.includes("readyok") && this._readyResolve) {
+      const resolve = this._readyResolve;
+      this._readyResolve = null;
+      resolve();
+      return;
+    }
 
     if (line.startsWith("info ") && line.includes(" score ")) {
       const depthMatch = line.match(/\bdepth (\d+)/);
@@ -323,8 +317,29 @@ export class StockfishEngine {
     };
   }
 
-  async analyzeGame(positions, { depth = 12, whiteElo = null, blackElo = null, result = null, onProgress = () => {} } = {}) {
+  async resetForNewGame() {
+    if (this.mode !== "local-worker" || !this.worker) return;
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this._readyResolve === done) {
+          this._readyResolve = null;
+          resolve();
+        }
+      }, 4000);
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      this._readyResolve = done;
+      this.worker.postMessage("ucinewgame");
+      this.worker.postMessage("setoption name Clear Hash");
+      this.worker.postMessage("isready");
+    });
+  }
+
+  async analyzeGame(positions, { depth = 12, whiteElo = null, blackElo = null, onProgress = () => {} } = {}) {
     await this.init();
+    await this.resetForNewGame();
     const evals = [];
 
     for (let i = 0; i < positions.length; i++) {
@@ -410,47 +425,19 @@ export class StockfishEngine {
     const whiteAccuracy = computeGameAccuracy(whiteEntries.length ? whiteEntries : whiteAllEntries);
     const blackAccuracy = computeGameAccuracy(blackEntries.length ? blackEntries : blackAllEntries);
 
-    let whiteOutcome = null;
-    let blackOutcome = null;
-    if (result === "1-0") {
-      whiteOutcome = "win";
-      blackOutcome = "loss";
-    } else if (result === "0-1") {
-      whiteOutcome = "loss";
-      blackOutcome = "win";
-    } else if (result === "1/2-1/2") {
-      whiteOutcome = "draw";
-      blackOutcome = "draw";
-    } else {
-      const last = analyzedMoves[analyzedMoves.length - 1];
-      if (last?.isCheckmate) {
-        whiteOutcome = last.color === "w" ? "win" : "loss";
-        blackOutcome = last.color === "b" ? "win" : "loss";
-      } else if (last?.isStalemate) {
-        whiteOutcome = "draw";
-        blackOutcome = "draw";
-      }
-    }
-
     const parsedWhiteElo = whiteElo ? Number(whiteElo) : null;
     const parsedBlackElo = blackElo ? Number(blackElo) : null;
 
     const whiteEstRating = estimateGameRating({
       accuracy: whiteAccuracy,
-      blunders: summary.w.blunder,
-      mistakes: summary.w.mistake,
       myElo: parsedWhiteElo,
       oppElo: parsedBlackElo,
-      outcome: whiteOutcome,
     });
 
     const blackEstRating = estimateGameRating({
       accuracy: blackAccuracy,
-      blunders: summary.b.blunder,
-      mistakes: summary.b.mistake,
       myElo: parsedBlackElo,
       oppElo: parsedWhiteElo,
-      outcome: blackOutcome,
     });
 
     return {

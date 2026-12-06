@@ -1,28 +1,27 @@
 /**
- * sound.js — Real local .mp3 chess sounds via Audio pool (zero synthetic clicks by default)
- * Priority: ./sounds/{move,capture,check,castle,promote}.mp3
- * Quiet Web Audio wooden tap is used ONLY as a fallback if an .mp3 file is missing.
+ * sound.js — Local ./sounds/ .mp3 playback with case-variant probing (move.mp3 / Move.mp3)
+ * Uses Audio + cloneNode() for instant overlapping playback.
+ * Quiet Web Audio synthesis is used ONLY as a last-resort fallback if local files are missing.
  */
 
-const LOCAL_SOUNDS = {
-  move: "./sounds/move.mp3",
-  capture: "./sounds/capture.mp3",
-  check: "./sounds/check.mp3",
-  castle: "./sounds/castle.mp3",
-  promote: "./sounds/promote.mp3",
-  success: "./sounds/move.mp3",
-  error: "./sounds/capture.mp3",
+const SOUND_CANDIDATES = {
+  move:    ["./sounds/move.mp3", "./sounds/Move.mp3"],
+  capture: ["./sounds/capture.mp3", "./sounds/Capture.mp3"],
+  check:   ["./sounds/check.mp3", "./sounds/Check.mp3", "./sounds/move.mp3", "./sounds/Move.mp3"],
+  castle:  ["./sounds/castle.mp3", "./sounds/Castle.mp3", "./sounds/move.mp3", "./sounds/Move.mp3"],
+  promote: ["./sounds/promote.mp3", "./sounds/Promote.mp3", "./sounds/move.mp3", "./sounds/Move.mp3"],
+  success: ["./sounds/confirmation.mp3", "./sounds/Confirmation.mp3", "./sounds/move.mp3", "./sounds/Move.mp3"],
+  error:   ["./sounds/error.mp3", "./sounds/Error.mp3", "./sounds/capture.mp3", "./sounds/Capture.mp3"],
 };
-
-const POOL_SIZE = 3;
 
 class SoundEngine {
   constructor() {
     this.enabled = true;
     this.ctx = null;
     this.noiseBuffer = null;
-    this.pools = new Map();       // url -> { items: HTMLAudioElement[], idx: number }
-    this.missingUrls = new Set(); // urls that failed to load (avoid repeated 404s)
+    this.templates = new Map();     // key -> HTMLAudioElement | null
+    this.resolving = new Map();     // key -> Promise<HTMLAudioElement|null>
+    this.urlOkCache = new Map();    // url -> boolean
     this._preloaded = false;
 
     if (typeof window !== "undefined") {
@@ -41,61 +40,90 @@ class SoundEngine {
     }
   }
 
-  _getPool(url) {
-    if (this.missingUrls.has(url)) return null;
-    let pool = this.pools.get(url);
-    if (!pool) {
-      const items = [];
-      for (let i = 0; i < POOL_SIZE; i++) {
-        const audio = new Audio(url);
-        audio.preload = "auto";
-        audio.addEventListener("error", () => {
-          this.missingUrls.add(url);
-        }, { once: true });
-        items.push(audio);
-      }
-      pool = { items, idx: 0 };
-      this.pools.set(url, pool);
+  async _checkUrlExists(url) {
+    if (this.urlOkCache.has(url)) return this.urlOkCache.get(url);
+    try {
+      const res = await fetch(url, { method: "HEAD" });
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      const ok = res.ok && !ct.includes("text/html");
+      this.urlOkCache.set(url, ok);
+      return ok;
+    } catch {
+      this.urlOkCache.set(url, false);
+      return false;
     }
-    return pool;
+  }
+
+  _resolveTemplate(key) {
+    if (this.templates.has(key)) return Promise.resolve(this.templates.get(key));
+    if (this.resolving.has(key)) return this.resolving.get(key);
+
+    const candidates = SOUND_CANDIDATES[key];
+    if (!candidates || typeof Audio === "undefined") {
+      this.templates.set(key, null);
+      return Promise.resolve(null);
+    }
+
+    const p = (async () => {
+      for (const url of candidates) {
+        const ok = await this._checkUrlExists(url);
+        if (ok) {
+          const tpl = new Audio(url);
+          tpl.preload = "auto";
+          this.templates.set(key, tpl);
+          return tpl;
+        }
+      }
+      this.templates.set(key, null);
+      return null;
+    })().finally(() => {
+      this.resolving.delete(key);
+    });
+
+    this.resolving.set(key, p);
+    return p;
   }
 
   preload() {
     if (!this.enabled || this._preloaded || typeof Audio === "undefined") return;
     this._preloaded = true;
-    const uniqueUrls = new Set(Object.values(LOCAL_SOUNDS));
-    for (const url of uniqueUrls) {
-      this._getPool(url);
-    }
+    Object.keys(SOUND_CANDIDATES).forEach((k) => {
+      this._resolveTemplate(k);
+    });
   }
 
   _playLocal(key, fallbackFn, { volume = 0.9 } = {}) {
     if (!this.enabled) return;
-    const url = LOCAL_SOUNDS[key];
-    if (!url || typeof Audio === "undefined" || this.missingUrls.has(url)) {
+
+    const cached = this.templates.get(key);
+    if (cached) {
+      this._playClone(cached, volume, fallbackFn);
+      return;
+    }
+
+    if (this.templates.has(key) && cached === null) {
       if (fallbackFn) fallbackFn();
       return;
     }
 
-    const pool = this._getPool(url);
-    if (!pool) {
-      if (fallbackFn) fallbackFn();
-      return;
-    }
+    // First call before preload finished: resolve now and play immediately
+    this._resolveTemplate(key).then((tpl) => {
+      if (!this.enabled) return;
+      if (tpl) {
+        this._playClone(tpl, volume, fallbackFn);
+      } else if (fallbackFn) {
+        fallbackFn();
+      }
+    });
+  }
 
-    const audio = pool.items[pool.idx];
-    pool.idx = (pool.idx + 1) % pool.items.length;
-
+  _playClone(tpl, volume, fallbackFn) {
     try {
-      audio.volume = volume;
-      audio.currentTime = 0;
-      const playPromise = audio.play();
+      const node = tpl.cloneNode();
+      node.volume = volume;
+      const playPromise = node.play();
       if (playPromise && typeof playPromise.catch === "function") {
         playPromise.catch(() => {
-          // If file is missing or blocked, mark missing only when media error occurred
-          if (audio.error) {
-            this.missingUrls.add(url);
-          }
           if (fallbackFn) fallbackFn();
         });
       }

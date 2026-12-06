@@ -370,7 +370,17 @@ function uciLineToSan(startFen, uciList, maxPlies = 5) {
 function updateEvalBar(cpWhite, mateWhite = null) {
   const winPct = cpToWinPercent(cpWhite, mateWhite);
   $("evalBarWhite").style.height = `${winPct.toFixed(1)}%`;
-  $("evalBarLabel").textContent = formatEval(cpWhite, mateWhite).replace("+", "");
+
+  let barText;
+  if (mateWhite !== null && mateWhite !== undefined) {
+    barText = `M${Math.abs(mateWhite)}`;
+  } else if (Math.abs(cpWhite) >= 1000) {
+    barText = String(Math.round(Math.abs(cpWhite) / 100));
+  } else {
+    barText = (Math.abs(cpWhite) / 100).toFixed(1);
+  }
+
+  $("evalBarLabel").textContent = barText;
   $("coachEvalPill").textContent = formatEval(cpWhite, mateWhite);
 }
 
