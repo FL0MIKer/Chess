@@ -8,6 +8,18 @@
 const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const RANKS = ["8", "7", "6", "5", "4", "3", "2", "1"];
 
+
+const END_BADGE_META = {
+  win: {
+    cls: "end-badge-win",
+    svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 17.5h15.6l1.2-8.4-4.7 3.4L12 5.4l-4.3 7.1L3 9.1l1.2 8.4z" fill="currentColor"/><rect x="4.6" y="18.6" width="14.8" height="2" rx="1" fill="currentColor"/></svg>',
+  },
+  loss: {
+    cls: "end-badge-loss",
+    svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 4.5L7.6 19.5M16.4 4.5L14.4 19.5M4.5 9.4h15M3.8 14.6h15" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/></svg>',
+  },
+};
+
 const BADGE_META = {
   brilliant:  { cls: "badge-brilliant",  svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.4" y="3.2" width="4.2" height="11.2" rx="2.1" fill="currentColor"/><circle cx="7.5" cy="18.6" r="2.2" fill="currentColor"/><rect x="14.4" y="3.2" width="4.2" height="11.2" rx="2.1" fill="currentColor"/><circle cx="16.5" cy="18.6" r="2.2" fill="currentColor"/></svg>' },
   great:      { cls: "badge-great",      svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9.6" y="3.2" width="4.8" height="11.2" rx="2.4" fill="currentColor"/><circle cx="12" cy="18.6" r="2.2" fill="currentColor"/></svg>' },
@@ -108,8 +120,10 @@ export class ChessBoardUI {
     this.fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     this.lastMove = null; // { from, to }
     this.badge = null;    // { square, type }
+    this.endBadges = [];  // [{ square, type: 'win' | 'loss' }]
     this.arrows = [];     // [{ from, to, color }]
     this.checkSquare = null;
+    this.matedSquare = null;
 
     this.selectedSquare = null;
     this.legalTargets = [];
@@ -192,6 +206,9 @@ export class ChessBoardUI {
     this.badgeEl.className = "sq-badge";
     this.badgeSlot.appendChild(this.badgeEl);
     this.badgesLayer.appendChild(this.badgeSlot);
+    this.endBadgesContainer = document.createElement("div");
+    this.endBadgesContainer.className = "end-badges-container";
+    this.badgesLayer.appendChild(this.endBadgesContainer);
     this.container.appendChild(this.badgesLayer);
 
     window.addEventListener("pointermove", (e) => this._onPointerMove(e));
@@ -224,13 +241,15 @@ export class ChessBoardUI {
     this.setOrientation(this.orientation === "w" ? "b" : "w");
   }
 
-  setPosition({ fen, lastMove = null, badge = null, arrows = [], checkSquare = null, animate = true }) {
+  setPosition({ fen, lastMove = null, badge = null, endBadges = [], arrows = [], checkSquare = null, matedSquare = null, animate = true }) {
     this._cancelDrag();
     if (fen) this.fen = fen;
     this.lastMove = lastMove;
     this.badge = badge;
+    this.endBadges = Array.isArray(endBadges) ? endBadges : [];
     this.arrows = arrows;
     this.checkSquare = checkSquare;
+    this.matedSquare = matedSquare;
     this.selectedSquare = null;
     this.legalTargets = [];
     this.render({ animate });
@@ -376,7 +395,9 @@ export class ChessBoardUI {
         if (this.selectedSquare === sqName) {
           cls += " selected";
         }
-        if (this.checkSquare === sqName) {
+        if (this.matedSquare === sqName) {
+          cls += " mated-king";
+        } else if (this.checkSquare === sqName) {
           cls += " in-check";
         }
         if (cell.el.className !== cls) {
@@ -589,16 +610,49 @@ export class ChessBoardUI {
   _renderBadge() {
     if (!this.badge || !this.badge.square) {
       this.badgeSlot.hidden = true;
+    } else {
+      const meta = getBadgeMeta(this.badge.type);
+      this.badgeSlot.style.transform = this._squareToTransform(this.badge.square);
+      this.badgeEl.className = `sq-badge ${meta.cls}`;
+      if (this.badgeEl.dataset.badgeType !== this.badge.type) {
+        this.badgeEl.dataset.badgeType = this.badge.type;
+        this.badgeEl.innerHTML = meta.svg;
+      }
+      this.badgeSlot.hidden = false;
+    }
+
+    this._renderEndBadges();
+  }
+
+  _renderEndBadges() {
+    if (!this.endBadgesContainer) return;
+    if (!this.endBadges.length) {
+      if (this.endBadgesContainer.childElementCount) {
+        this.endBadgesContainer.innerHTML = "";
+        this.endBadgesContainer.dataset.sig = "";
+      }
       return;
     }
-    const meta = getBadgeMeta(this.badge.type);
-    this.badgeSlot.style.transform = this._squareToTransform(this.badge.square);
-    this.badgeEl.className = `sq-badge ${meta.cls}`;
-    if (this.badgeEl.dataset.badgeType !== this.badge.type) {
-      this.badgeEl.dataset.badgeType = this.badge.type;
-      this.badgeEl.innerHTML = meta.svg;
+
+    const sig = this.endBadges.map((b) => `${b.square}:${b.type}:${this.orientation}`).join("|");
+    if (this.endBadgesContainer.dataset.sig === sig) return;
+    this.endBadgesContainer.dataset.sig = sig;
+    this.endBadgesContainer.innerHTML = "";
+
+    for (const item of this.endBadges) {
+      const meta = END_BADGE_META[item.type];
+      if (!meta || !item.square) continue;
+      const slot = document.createElement("div");
+      slot.className = "badge-slot end-badge-slot";
+      slot.style.transform = this._squareToTransform(item.square);
+
+      const badge = document.createElement("span");
+      badge.className = `sq-badge end-badge ${meta.cls}`;
+      badge.innerHTML = meta.svg;
+
+      slot.appendChild(badge);
+      this.endBadgesContainer.appendChild(slot);
     }
-    this.badgeSlot.hidden = false;
   }
 
   _renderArrows() {

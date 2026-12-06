@@ -6,7 +6,7 @@
 import { loadChessJs } from "./lib/chess-loader.js";
 import { ChessBoardUI, getBadgeMeta, formatSanHtml, escapeHtml } from "./board.js";
 import { engine, cpToWinPercent, formatEval } from "./engine.js";
-import { buildOfflineCoachComment, askGeminiCoach } from "./coach.js";
+import { buildOfflineCoachComment, askGeminiCoach, clearCoachModelCache } from "./coach.js";
 import { STARTER_OPENINGS, srsStore } from "./openings.js";
 import { sound } from "./sound.js";
 
@@ -25,7 +25,6 @@ const DEFAULT_SETTINGS = {
   soundEnabled: true,
   engineDepth: 12,
   geminiKeys: "",
-  geminiModels: "gemini-4-hydrogen, gemini-3.8-flash, gemini-3.7-flash, gemini-3.5-flash-lite",
   geminiBaseUrl: "",
 };
 
@@ -42,6 +41,8 @@ const state = {
   currentPly: 0,
   report: null,
   linePreviewTimer: null,
+  aiAbortController: null,
+  aiRequestPending: false,
   meta: { white: "Белые", black: "Чёрные", event: "Демо-партия" },
 
   // Openings state
@@ -91,9 +92,6 @@ async function bootstrap() {
 function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
-    if (saved.geminiModels === "gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.0-flash") {
-      saved.geminiModels = DEFAULT_SETTINGS.geminiModels;
-    }
     state.settings = { ...DEFAULT_SETTINGS, ...saved };
   } catch {
     state.settings = { ...DEFAULT_SETTINGS };
@@ -110,12 +108,14 @@ function applyTheme(theme) {
   if (meta) meta.setAttribute("content", theme === "dark" ? "#302E2B" : "#F3F2EE");
 }
 
-function showToast(msg) {
+function showToast(msg, durationMs = null) {
+  const text = String(msg || "");
   const el = $("toast");
-  el.textContent = msg;
+  el.textContent = text;
   el.hidden = false;
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => { el.hidden = true; }, 2400);
+  const timeout = durationMs ?? (text.length > 48 ? 4600 : 2400);
+  showToast._t = setTimeout(() => { el.hidden = true; }, timeout);
 }
 
 /* ==========================================================================
@@ -262,17 +262,42 @@ function loadPgnIntoReview(pgnText, fallbackMeta = {}) {
   $("whiteEstRating").textContent = "—";
   $("blackEstRating").textContent = "—";
 
+  cancelAiRequest();
   renderMoveStrip();
   renderBreakdownTable(null);
   renderEvalChart();
-  goToPly(0, false);
+  goToPly(0, false, { force: true });
   return true;
 }
 
-function goToPly(ply, playAudio = true) {
-  stopLinePreview();
+function cancelAiRequest() {
+  if (state.aiAbortController) {
+    state.aiAbortController.abort();
+    state.aiAbortController = null;
+  }
+  state.aiRequestPending = false;
+  const lbl = $("btnAskAiLabel");
+  if (lbl) lbl.textContent = "Объяснить";
+}
+
+function updateReviewNavButtons() {
+  const maxPly = Math.max(0, state.positions.length - 1);
+  const atStart = state.currentPly <= 0;
+  const atEnd = state.currentPly >= maxPly;
+  $("btnFirst").disabled = atStart;
+  $("btnStripPrev").disabled = atStart;
+  $("btnStripNext").disabled = atEnd;
+  $("btnLast").disabled = atEnd;
+  $("btnNextPrimary").disabled = atEnd;
+}
+
+function goToPly(ply, playAudio = true, { force = false } = {}) {
   if (!state.positions.length) return;
   const clamped = Math.max(0, Math.min(state.positions.length - 1, ply));
+  if (!force && clamped === state.currentPly) return;
+
+  stopLinePreview();
+  cancelAiRequest();
   state.currentPly = clamped;
   const cur = state.positions[clamped];
 
@@ -287,14 +312,31 @@ function goToPly(ply, playAudio = true) {
 
   const temp = new state.Chess(cur.fen);
   let checkSquare = null;
-  if (temp.inCheck()) {
-    const kingColor = temp.turn();
+  let matedSquare = null;
+  const endBadges = [];
+  const isMate = Boolean(cur.isCheckmate || (cur.san && cur.san.endsWith("#")) || temp.isCheckmate());
+
+  if (isMate || temp.inCheck()) {
+    let whiteKingSq = null;
+    let blackKingSq = null;
     for (const row of temp.board()) {
       for (const cell of row) {
-        if (cell && cell.type === "k" && cell.color === kingColor) {
-          checkSquare = cell.square;
+        if (cell && cell.type === "k") {
+          if (cell.color === "w") whiteKingSq = cell.square;
+          else blackKingSq = cell.square;
         }
       }
+    }
+
+    const sideToMove = temp.turn();
+    if (isMate) {
+      const loserKingSq = sideToMove === "w" ? whiteKingSq : blackKingSq;
+      const winnerKingSq = sideToMove === "w" ? blackKingSq : whiteKingSq;
+      matedSquare = loserKingSq;
+      if (loserKingSq) endBadges.push({ square: loserKingSq, type: "loss" });
+      if (winnerKingSq) endBadges.push({ square: winnerKingSq, type: "win" });
+    } else if (temp.inCheck()) {
+      checkSquare = sideToMove === "w" ? whiteKingSq : blackKingSq;
     }
   }
 
@@ -302,8 +344,10 @@ function goToPly(ply, playAudio = true) {
     fen: cur.fen,
     lastMove: cur.from ? { from: cur.from, to: cur.to } : null,
     badge: cur.classification && cur.to ? { square: cur.to, type: cur.classification } : null,
+    endBadges,
     arrows,
     checkSquare,
+    matedSquare,
   });
 
   if (playAudio && clamped > 0) {
@@ -312,6 +356,7 @@ function goToPly(ply, playAudio = true) {
 
   updateEvalBar(cur.evalCp ?? 0, cur.evalMate);
   updateCoachBubble(cur);
+  updateReviewNavButtons();
   highlightActiveMoveChip();
   renderEvalChart();
 }
@@ -693,7 +738,7 @@ async function runFullGameAnalysis() {
 
     renderMoveStrip();
     renderBreakdownTable(report.summary);
-    goToPly(state.currentPly, false);
+    goToPly(state.currentPly, false, { force: true });
 
     if (report.engineMode === "fallback-heuristic") {
       showToast("Демо-анализ завершён (добавь Stockfish в lib/)");
@@ -760,8 +805,10 @@ function bindReviewControls() {
   $("engineLineBar").addEventListener("click", () => playPunishmentLine());
 
   $("btnAskAi").addEventListener("click", async () => {
+    if (state.aiRequestPending) return;
     const cur = state.positions[state.currentPly];
-    if (!cur) return;
+    if (!cur || !cur.classification) return;
+
     const prevFen = state.currentPly > 0 ? state.positions[state.currentPly - 1]?.fen : null;
     if (prevFen && cur.bestPv?.length && !cur.bestPvSan?.length) {
       cur.bestPvSan = uciLineToSan(prevFen, cur.bestPv, 5);
@@ -769,22 +816,36 @@ function bindReviewControls() {
     if (cur.punishmentPv?.length && !cur.punishmentPvSan?.length) {
       cur.punishmentPvSan = uciLineToSan(cur.fen, cur.punishmentPv, 5);
     }
+
     const btn = $("btnAskAi");
     const lbl = $("btnAskAiLabel");
+    const controller = new AbortController();
+    state.aiAbortController = controller;
+    state.aiRequestPending = true;
     btn.disabled = true;
     lbl.textContent = "Думаю...";
+
     try {
-      const res = await askGeminiCoach(cur, state.settings);
+      const res = await askGeminiCoach(cur, state.settings, { signal: controller.signal });
+      if (controller.signal.aborted) return;
       cur.aiExplanation = res.text;
-      const textEl = $("coachText");
-      textEl.textContent = res.text;
-      textEl.scrollTop = 0;
+      if (state.positions[state.currentPly] === cur) {
+        const textEl = $("coachText");
+        textEl.textContent = res.text;
+        textEl.scrollTop = 0;
+      }
       showToast(`Объяснил ${res.model}`);
     } catch (err) {
-      showToast(err.message || "Ошибка Gemini API");
+      if (err?.name === "AbortError") return;
+      showToast(err?.message || "Ошибка Gemini API");
     } finally {
-      btn.disabled = !cur.classification;
+      if (state.aiAbortController === controller) {
+        state.aiAbortController = null;
+      }
+      state.aiRequestPending = false;
       lbl.textContent = "Объяснить";
+      const activeMove = state.positions[state.currentPly];
+      btn.disabled = !activeMove?.classification;
     }
   });
 }
@@ -1220,7 +1281,6 @@ function bindSettingsControls() {
   $("setSoundEnabled").checked = state.settings.soundEnabled;
   $("setEngineDepth").value = String(state.settings.engineDepth);
   $("setGeminiKeys").value = state.settings.geminiKeys;
-  $("setGeminiModels").value = state.settings.geminiModels;
   $("setGeminiBaseUrl").value = state.settings.geminiBaseUrl;
 
   $("btnSaveProfile").addEventListener("click", () => {
@@ -1260,11 +1320,19 @@ function bindSettingsControls() {
   });
 
   $("btnSaveAi").addEventListener("click", () => {
-    state.settings.geminiKeys = $("setGeminiKeys").value.trim();
-    state.settings.geminiModels = $("setGeminiModels").value.trim();
-    state.settings.geminiBaseUrl = $("setGeminiBaseUrl").value.trim();
+    state.settings.geminiKeys = $("setGeminiKeys").value
+      .split(/?
+/)
+      .map((k) => k.trim())
+      .filter(Boolean)
+      .join("
+");
+    state.settings.geminiBaseUrl = $("setGeminiBaseUrl").value.trim().replace(/\/+$/, "");
+    $("setGeminiKeys").value = state.settings.geminiKeys;
+    $("setGeminiBaseUrl").value = state.settings.geminiBaseUrl;
+    clearCoachModelCache();
     saveSettings();
-    showToast("Настройки ИИ сохранены локально");
+    showToast("Настройки ИИ сохранены");
   });
 
   $("btnExportJson").addEventListener("click", () => {

@@ -3,11 +3,31 @@
  * Gemini NEVER invents moves or evaluates positions on its own.
  * It receives exact Stockfish facts (FEN, played move, best move, eval, SAN PV lines)
  * and translates them into 2-3 clear Russian sentences.
- * Supports localStorage API key rotation, model cascade, thinkingBudget control for 2.5 models, and 429 backoff.
+ * Fast responses: thinkingBudget: 0, maxOutputTokens: 350, 15s AbortController timeout.
  */
 
 import { formatEval } from "./engine.js";
 import { formatSanHtml, escapeHtml } from "./board.js";
+
+const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
+const PREFERRED_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+];
+const FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+];
+const REQUEST_TIMEOUT_MS = 15000;
+
+// Cache discovered available models per (baseUrl + apiKey)
+const modelListCache = new Map();
+
+export function clearCoachModelCache() {
+  modelListCache.clear();
+}
 
 const CLASS_LABELS_RU = {
   brilliant:  "Блестящий ход",
@@ -57,8 +77,8 @@ export function buildOfflineCoachComment(moveData) {
   switch (moveData.classification) {
     case "brilliant":
       return {
-        headline: `${label} (${moveData.san}!!)` ,
-        headlineHtml: `${escapeHtml(label)} (${sanHtml}!!)` ,
+        headline: `${label} (${moveData.san}!!)`,
+        headlineHtml: `${escapeHtml(label)} (${sanHtml}!!)`,
         text: `Блестящая жертва ${moveData.san}! Материал отдан ради решающей атаки или тактического перевеса (${evText}).`,
       };
     case "great":
@@ -119,15 +139,134 @@ export function buildOfflineCoachComment(moveData) {
   }
 }
 
-function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(t);
+      reject(new DOMException("Aborted", "AbortError"));
+    }, { once: true });
+  });
+}
+
+function shortenError(msg, maxLen = 140) {
+  const clean = String(msg || "").replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  return clean.length > maxLen ? clean.slice(0, maxLen - 1).trimEnd() + "…" : clean;
+}
+
+async function extractApiError(res, model) {
+  let serverMsg = "";
+  try {
+    const data = await res.json();
+    serverMsg = data?.error?.message || "";
+  } catch {
+    // Response was not JSON
+  }
+  if (serverMsg) {
+    return shortenError(serverMsg, 140);
+  }
+  return shortenError(`HTTP ${res.status} (${model})`, 140);
+}
+
+/**
+ * Fetch wrapper with 15s timeout and external AbortSignal support.
+ */
+async function fetchWithTimeout(url, options = {}, externalSignal = null, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (timedOut) {
+      const timeoutErr = new Error("Таймаут ответа ИИ (15 сек)");
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+}
+
+/**
+ * Query GET {baseUrl}/v1beta/models?key={apiKey} once per (baseUrl, key)
+ * and return available preferred models supporting generateContent.
+ */
+async function resolveModelsForKey(baseUrl, apiKey, signal) {
+  const cacheKey = `${baseUrl}|${apiKey}`;
+  if (modelListCache.has(cacheKey)) {
+    return modelListCache.get(cacheKey);
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      { method: "GET" },
+      signal,
+      8000
+    );
+    if (!res.ok) {
+      return FALLBACK_MODELS;
+    }
+
+    const data = await res.json();
+    const available = (data?.models || [])
+      .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+      .map((m) => String(m.name || "").replace(/^models\//, "").trim())
+      .filter(Boolean);
+
+    if (!available.length) {
+      return FALLBACK_MODELS;
+    }
+
+    const availableSet = new Set(available);
+    const matched = PREFERRED_MODELS.filter((m) => availableSet.has(m));
+
+    if (matched.length) {
+      modelListCache.set(cacheKey, matched);
+      return matched;
+    }
+
+    const fallbackAuto = available.find((m) => /gemini.*flash/i.test(m) && !/image|tts|audio/i.test(m))
+      || available.find((m) => /^gemini-/i.test(m) && !/embedding|image|tts|audio/i.test(m));
+
+    const result = fallbackAuto ? [fallbackAuto, ...FALLBACK_MODELS] : FALLBACK_MODELS;
+    const deduped = [...new Set(result)];
+    modelListCache.set(cacheKey, deduped);
+    return deduped;
+  } catch (err) {
+    if (err?.name === "AbortError" && !err?.isTimeout) throw err;
+    return FALLBACK_MODELS;
+  }
 }
 
 /**
  * Request a live 2-3 sentence Russian explanation from Gemini using strictly Stockfish facts (in SAN).
  */
-export async function askGeminiCoach(moveData, settings) {
-  const keys = (settings.geminiKeys || "")
+export async function askGeminiCoach(moveData, settings, { signal = null } = {}) {
+  const keys = String(settings.geminiKeys || "")
     .split(/\r?\n/)
     .map((k) => k.trim())
     .filter(Boolean);
@@ -136,12 +275,8 @@ export async function askGeminiCoach(moveData, settings) {
     throw new Error("Добавь API-ключ Gemini во вкладке «Настройки».");
   }
 
-  const models = (settings.geminiModels || "gemini-4-hydrogen, gemini-3.8-flash, gemini-3.7-flash, gemini-3.5-flash-lite")
-    .split(",")
-    .map((m) => m.trim())
-    .filter(Boolean);
-
-  const baseUrl = (settings.geminiBaseUrl || "https://generativelanguage.googleapis.com").replace(/\/+$/, "");
+  const rawBaseUrl = String(settings.geminiBaseUrl || "").trim().replace(/\/+$/, "");
+  const baseUrl = rawBaseUrl || DEFAULT_BASE_URL;
 
   const sideRu = moveData.color === "w" ? "Белые" : "Чёрные";
   const evalBefore = formatEval(moveData.evalBeforeCp ?? 0, moveData.evalBeforeMate);
@@ -166,52 +301,82 @@ export async function askGeminiCoach(moveData, settings) {
 
   let lastError = null;
 
-  for (const key of keys) {
+  for (const rawKey of keys) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const apiKey = rawKey.trim();
+    if (!apiKey) continue;
+
+    const models = await resolveModelsForKey(baseUrl, apiKey, signal);
+
     for (const model of models) {
-      const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
+      const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const generationConfig = {
         temperature: 0.35,
-        maxOutputTokens: 700,
+        maxOutputTokens: 350,
+        thinkingConfig: { thinkingBudget: 0 },
       };
-      if (/gemini-2\.5-flash/i.test(model)) {
-        generationConfig.thinkingConfig = { thinkingBudget: 0 };
-      }
 
       try {
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig,
-          }),
-        });
+        const res = await fetchWithTimeout(
+          url,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: prompt }] }],
+              generationConfig,
+            }),
+          },
+          signal,
+          REQUEST_TIMEOUT_MS
+        );
+
+        // 503 Service Unavailable -> switch immediately to next model
+        if (res.status === 503) {
+          const msg = await extractApiError(res, model);
+          lastError = new Error(msg);
+          continue;
+        }
 
         if (res.status === 429) {
-          // Rate limit — short pause and cascade to next model/key
-          lastError = new Error(`429 лимит на ${model}`);
-          await sleep(1100);
+          const msg = await extractApiError(res, model);
+          lastError = new Error(msg);
+          await sleep(900, signal);
           continue;
         }
 
         if (!res.ok) {
-          lastError = new Error(`HTTP ${res.status} (${model})`);
+          const msg = await extractApiError(res, model);
+          lastError = new Error(msg);
+          if (res.status === 401 || res.status === 403) {
+            break;
+          }
           continue;
         }
 
         const data = await res.json();
         const parts = data?.candidates?.[0]?.content?.parts || [];
         const text = parts
-          .filter((p) => !p.thought && typeof p.text === "string")
+          .filter((p) => !p.thought && p.text)
           .map((p) => p.text)
-          .join("")
+          .join("\n")
           .trim();
 
         if (text) {
           return { text, model };
         }
+
+        const blockReason = data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason;
+        if (blockReason) {
+          lastError = new Error(shortenError(`Пустой ответ (${blockReason})`, 140));
+        }
       } catch (err) {
-        lastError = err;
+        if (err?.name === "AbortError" && !err?.isTimeout) {
+          throw err;
+        }
+        lastError = new Error(shortenError(err?.message || "Ошибка сети при запросе к Gemini", 140));
       }
     }
   }
