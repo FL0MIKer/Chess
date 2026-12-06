@@ -63,6 +63,7 @@
   --coach-height: 86px;
   --strip-height: 36px;
   --engine-line-height: 28px;
+  --eval-bar-height: 18px;
   --dock-height: 54px;
   --shadow-card: 0 2px 10px rgba(38, 36, 33, 0.06);
 }
@@ -585,59 +586,81 @@ button, input, select, textarea {
   display: none;
 }
 
-/* Eval Bar + Board Stage */
+/* Horizontal Eval Bar + Board Stage */
 .board-stage {
-  display: grid;
-  grid-template-columns: 18px 1fr;
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   align-items: stretch;
 }
 
 .board-stage-single {
-  grid-template-columns: 1fr;
+  display: flex;
+  flex-direction: column;
 }
 
 .eval-bar-wrap {
   position: relative;
+  width: 100%;
+  height: var(--eval-bar-height);
+  min-height: var(--eval-bar-height);
+  max-height: var(--eval-bar-height);
+  flex-shrink: 0;
   background: #403D39;
   border-radius: 5px;
   overflow: hidden;
   display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
+  flex-direction: row;
+  justify-content: flex-start;
   border: 1px solid var(--border);
 }
 
-.eval-bar-white {
-  width: 100%;
-  background: #F6F5F0;
-  transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+.eval-bar-wrap.flipped {
+  flex-direction: row-reverse;
 }
 
-.eval-bar-wrap.flipped {
-  justify-content: flex-start;
+.eval-bar-white {
+  height: 100%;
+  width: 50%;
+  background: #F6F5F0;
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .eval-bar-label {
   position: absolute;
-  left: 0;
-  bottom: 4px;
-  width: 100%;
-  text-align: center;
-  font-size: 9px;
-  letter-spacing: -0.4px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10px;
+  letter-spacing: -0.2px;
   font-weight: 800;
-  color: #262421;
-  background: rgba(255, 255, 255, 0.82);
-  padding: 1px 0;
-  border-radius: 3px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
   pointer-events: none;
   white-space: nowrap;
+  padding: 0 6px;
 }
 
-.eval-bar-wrap.flipped .eval-bar-label {
-  bottom: auto;
-  top: 4px;
+/* White advantage: dark text on white side; Black advantage: white text on dark side */
+.eval-bar-label.on-white {
+  left: 2px;
+  right: auto;
+  color: #262421;
+}
+
+.eval-bar-label.on-black {
+  right: 2px;
+  left: auto;
+  color: #F6F5F0;
+}
+
+.eval-bar-wrap.flipped .eval-bar-label.on-white {
+  right: 2px;
+  left: auto;
+}
+
+.eval-bar-wrap.flipped .eval-bar-label.on-black {
+  left: 2px;
+  right: auto;
 }
 
 /* Chess Board */
@@ -1730,11 +1753,11 @@ button, input, select, textarea {
     justify-content: space-between;
   }
 
-  /* Constrained Review board via min(...) including 28px engine line bar */
+  /* Constrained Review board via min(...) — full width now that eval bar is horizontal */
   #view-review {
     --board-size: min(
-      calc(100vw - 40px),
-      calc(100dvh - var(--topbar-height) - var(--nav-height) - env(safe-area-inset-bottom, 0px) - var(--strip-height) - var(--coach-height) - var(--engine-line-height) - var(--dock-height) - 42px)
+      calc(100vw - 16px),
+      calc(100dvh - var(--topbar-height) - var(--nav-height) - env(safe-area-inset-bottom, 0px) - var(--strip-height) - var(--coach-height) - var(--engine-line-height) - var(--eval-bar-height) - var(--dock-height) - 48px)
     );
   }
 
@@ -1742,14 +1765,15 @@ button, input, select, textarea {
     flex: 1;
     min-height: 0;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 5px;
   }
 
   #view-review .eval-bar-wrap {
-    width: 18px;
-    height: var(--board-size);
+    width: var(--board-size);
+    height: var(--eval-bar-height);
     flex-shrink: 0;
   }
 

@@ -341,7 +341,7 @@ function goToPly(ply, playAudio = true) {
 }
 
 function syncEvalBarOrientation() {
-  const wrap = $("evalBarWhite")?.parentElement;
+  const wrap = $("evalBarWrap") || $("evalBarWhite")?.parentElement;
   if (!wrap || !state.reviewBoard) return;
   wrap.classList.toggle("flipped", state.reviewBoard.orientation === "b");
 }
@@ -368,20 +368,33 @@ function uciLineToSan(startFen, uciList, maxPlies = 5) {
 }
 
 function updateEvalBar(cpWhite, mateWhite = null) {
-  const winPct = cpToWinPercent(cpWhite, mateWhite);
-  $("evalBarWhite").style.height = `${winPct.toFixed(1)}%`;
+  const cp = Number.isFinite(cpWhite) ? cpWhite : 0;
+  const hasMate = mateWhite !== null && mateWhite !== undefined;
+  const winPct = cpToWinPercent(cp, hasMate ? mateWhite : null);
 
-  let barText;
-  if (mateWhite !== null && mateWhite !== undefined) {
-    barText = `M${Math.abs(mateWhite)}`;
-  } else if (Math.abs(cpWhite) >= 1000) {
-    barText = String(Math.round(Math.abs(cpWhite) / 100));
-  } else {
-    barText = (Math.abs(cpWhite) / 100).toFixed(1);
+  const whiteBar = $("evalBarWhite");
+  if (whiteBar) {
+    whiteBar.style.width = `${winPct.toFixed(1)}%`;
   }
 
-  $("evalBarLabel").textContent = barText;
-  $("coachEvalPill").textContent = formatEval(cpWhite, mateWhite);
+  let barText;
+  if (hasMate) {
+    barText = `M${Math.abs(mateWhite)}`;
+  } else if (Math.abs(cp) >= 1000) {
+    barText = String(Math.round(Math.abs(cp) / 100));
+  } else {
+    barText = (Math.abs(cp) / 100).toFixed(1);
+  }
+
+  const whiteAhead = hasMate ? (mateWhite === 0 ? cp >= 0 : mateWhite > 0) : cp >= 0;
+  const labelEl = $("evalBarLabel");
+  if (labelEl) {
+    labelEl.textContent = barText;
+    labelEl.classList.toggle("on-white", whiteAhead);
+    labelEl.classList.toggle("on-black", !whiteAhead);
+  }
+
+  $("coachEvalPill").textContent = formatEval(cp, hasMate ? mateWhite : null);
 }
 
 function getDisplayEngineLine(moveData) {
