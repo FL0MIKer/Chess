@@ -260,16 +260,24 @@
 
           <!-- Right Column (PC) / List Subscreen (Mobile) -->
           <div class="side-column openings-list-column">
-            <div class="card">
-              <div class="card-head">
+            <div class="card openings-card">
+              <div class="card-head openings-head">
                 <div class="inline-row">
                   <button id="btnCloseOpeningsList" class="btn-icon-pill btn-mobile-only" type="button">← Доска</button>
-                  <h2>Дебюты</h2>
+                  <h2>Дебюты <span id="openingsCountBadge" class="muted-xs">(18)</span></h2>
+                </div>
+              </div>
+              <div class="openings-filters" aria-label="Фильтры дебютов">
+                <div class="filter-pills">
+                  <button class="filter-pill active" type="button" data-color-filter="all">Все</button>
+                  <button class="filter-pill" type="button" data-color-filter="w">За белых</button>
+                  <button class="filter-pill" type="button" data-color-filter="b">За чёрных</button>
                 </div>
                 <div class="filter-pills">
-                  <button class="filter-pill active" data-color-filter="all">Все</button>
-                  <button class="filter-pill" data-color-filter="w">Белые</button>
-                  <button class="filter-pill" data-color-filter="b">Чёрные</button>
+                  <button class="filter-pill active" type="button" data-category-filter="all">Все</button>
+                  <button class="filter-pill" type="button" data-category-filter="basic">База</button>
+                  <button class="filter-pill" type="button" data-category-filter="intermediate">Средний</button>
+                  <button class="filter-pill" type="button" data-category-filter="trap">Ловушки</button>
                 </div>
               </div>
               <div id="openingsList" class="openings-list"></div>

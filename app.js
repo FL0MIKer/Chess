@@ -10,7 +10,7 @@ import { buildOfflineCoachComment, askGeminiCoach, clearCoachModelCache } from "
 import { STARTER_OPENINGS, srsStore } from "./openings.js";
 import { sound } from "./sound.js";
 
-const APP_VERSION = "v22";
+const APP_VERSION = "v23";
 const SETTINGS_KEY = "chesslab_settings_v1";
 const DEMO_PGN = `[Event "Demo Game"]
 [White "Player_W"]
@@ -54,6 +54,7 @@ const state = {
   openingBoard: null,
   openingMode: "study", // 'study' | 'drill' | 'srs'
   colorFilter: "all",
+  categoryFilter: "all",
   activeOpening: STARTER_OPENINGS[0],
   openingStep: 0,
   activeSrsCard: null,
@@ -1168,6 +1169,14 @@ function bindOpeningsControls() {
     });
   });
 
+  document.querySelectorAll("[data-category-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.categoryFilter = btn.dataset.categoryFilter;
+      document.querySelectorAll("[data-category-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderOpeningsList();
+    });
+  });
+
   $("btnOpReset").addEventListener("click", () => {
     if (state.openingMode === "srs") startNextSrsCard();
     else selectOpening(state.activeOpening);
@@ -1194,20 +1203,50 @@ function bindOpeningsControls() {
   $("btnOpeningHint").addEventListener("click", () => showOpeningHint());
 }
 
+function formatFullMovesRu(plies) {
+  const full = Math.ceil(plies / 2);
+  const mod10 = full % 10;
+  const mod100 = full % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${full} ход`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${full} хода`;
+  return `${full} ходов`;
+}
+
 function renderOpeningsList() {
   const list = $("openingsList");
   list.innerHTML = "";
-  const filtered = STARTER_OPENINGS.filter((o) => state.colorFilter === "all" || o.color === state.colorFilter);
+
+  const filtered = STARTER_OPENINGS.filter((o) => {
+    const colorOk = state.colorFilter === "all" || o.color === state.colorFilter;
+    const catOk = state.categoryFilter === "all" || o.categoryKey === state.categoryFilter;
+    return colorOk && catOk;
+  });
+
+  const countBadge = $("openingsCountBadge");
+  if (countBadge) countBadge.textContent = `(${filtered.length})`;
+
+  if (!filtered.length) {
+    list.innerHTML = '<div class="openings-empty">По выбранным фильтрам дебютов не найдено.</div>';
+    return;
+  }
 
   filtered.forEach((op) => {
     const item = document.createElement("button");
+    item.type = "button";
     item.className = `opening-item ${state.activeOpening?.id === op.id ? "active" : ""}`;
+    const catClass = op.categoryKey ? `cat-${op.categoryKey}` : "";
     item.innerHTML = `
-      <div>
-        <div class="opening-title">${op.name}</div>
-        <div class="opening-meta">${op.category} • ${op.steps.length} полуходов</div>
+      <div class="opening-card-main">
+        <div class="opening-card-top">
+          <span class="opening-title">${escapeHtml(op.name)}</span>
+          <span class="color-tag ${op.color}">${op.color === "w" ? "Белые" : "Чёрные"}</span>
+        </div>
+        <div class="opening-desc">${escapeHtml(op.description)}</div>
+        <div class="opening-meta-row">
+          <span class="cat-badge ${catClass}">${escapeHtml(op.category)}</span>
+          <span class="opening-moves-count">${formatFullMovesRu(op.steps.length)} (${op.steps.length} пх)</span>
+        </div>
       </div>
-      <span class="color-tag ${op.color}">${op.color === "w" ? "Белые" : "Чёрные"}</span>
     `;
     item.addEventListener("click", () => {
       if (state.openingMode === "srs") {
@@ -1261,10 +1300,39 @@ function renderOpeningPosition(playAudio = false) {
   const op = state.activeOpening;
   const { chess, lastMv } = buildOpeningChessAt(state.openingStep);
 
+  let checkSquare = null;
+  let matedSquare = null;
+  const endBadges = [];
+  const isMate = chess.isCheckmate();
+  if (isMate || chess.inCheck()) {
+    let wKing = null;
+    let bKing = null;
+    for (const row of chess.board()) {
+      for (const cell of row) {
+        if (cell && cell.type === "k") {
+          if (cell.color === "w") wKing = cell.square;
+          else bKing = cell.square;
+        }
+      }
+    }
+    const side = chess.turn();
+    if (isMate) {
+      matedSquare = side === "w" ? wKing : bKing;
+      const winKing = side === "w" ? bKing : wKing;
+      if (matedSquare) endBadges.push({ square: matedSquare, type: "loss" });
+      if (winKing) endBadges.push({ square: winKing, type: "win" });
+    } else {
+      checkSquare = side === "w" ? wKing : bKing;
+    }
+  }
+
   state.openingBoard.setPosition({
     fen: chess.fen(),
     lastMove: lastMv ? { from: lastMv.from, to: lastMv.to } : null,
     badge: state.openingStep > 0 && lastMv ? { square: lastMv.to, type: op.steps[state.openingStep - 1].trap ? "great" : "book" } : null,
+    endBadges,
+    checkSquare,
+    matedSquare,
   });
 
   if (playAudio && lastMv) sound.playForMove(lastMv);
@@ -1277,7 +1345,8 @@ function renderOpeningPosition(playAudio = false) {
   const coachTextEl = $("openingCoachText");
 
   if (state.openingMode === "study") {
-    $("openingHeadline").textContent = `${op.name} (${state.openingStep}/${op.steps.length})`;
+    const moveHintHtml = state.openingStep > 0 && lastMv ? ` • ${formatSanHtml(lastMv.san, lastMv.color)}` : "";
+    $("openingHeadline").innerHTML = `<span class="op-title-trunc">${escapeHtml(op.name)}</span><span class="op-step-meta">(${state.openingStep}/${op.steps.length}${moveHintHtml})</span>`;
     coachTextEl.textContent = state.openingStep === 0 ? op.description : op.steps[state.openingStep - 1].note;
     $("btnOpeningHint").disabled = true;
     $("btnOpPrev").disabled = state.openingStep === 0;
@@ -1360,9 +1429,16 @@ function handleOpeningMoveAttempt(from, to) {
     sound.playSuccess();
     state.openingStep++;
     renderOpeningPosition(false);
-    $("openingHeadline").innerHTML = `Точно! ${formatSanHtml(mv.san, mv.color)}`;
-    $("openingCoachText").textContent = expected.note;
-    $("openingCoachText").scrollTop = 0;
+
+    if (state.openingStep >= op.steps.length) {
+      $("openingHeadline").innerHTML = `Линия пройдена! ${formatSanHtml(mv.san, mv.color)}`;
+      $("openingCoachText").textContent = expected.note;
+      $("openingCoachText").scrollTop = 0;
+    } else {
+      $("openingHeadline").innerHTML = `Точно! ${formatSanHtml(mv.san, mv.color)}`;
+      $("openingCoachText").textContent = expected.note;
+      $("openingCoachText").scrollTop = 0;
+    }
 
     if (state.openingStep < op.steps.length) {
       clearOpeningReplyLock();
