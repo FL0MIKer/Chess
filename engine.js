@@ -1,13 +1,8 @@
 /**
  * engine.js — Single-threaded Stockfish.js Web Worker wrapper (GitHub Pages compatible, no COOP/COEP)
- * - Chess.com-style Win% logistic curve & move classification thresholds
- * - CAPS2-style volatility-weighted accuracy (equal/sharp positions weigh more, clustered errors penalized)
- * - Wider Estimated Game Rating (+400..+650 on clean wins, down to 150..300 on collapses)
+ * - Chess.com-calibrated Win% curve, move classification, volatility-weighted accuracy & game rating
  */
 
-/**
- * Convert centipawns / mate (from White's perspective) to Win% [0..100]
- */
 export function cpToWinPercent(cp, mate = null) {
   if (mate !== null && mate !== undefined) {
     const isWhiteWin = mate === 0 ? cp > 0 : mate > 0;
@@ -17,35 +12,23 @@ export function cpToWinPercent(cp, mate = null) {
   return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
 }
 
-/**
- * Convert Win% loss of the moving side into per-move accuracy [0..100]
- */
 export function winDropToAccuracy(winLoss) {
   const loss = Math.max(0, winLoss);
   const raw = 103.1668 * Math.exp(-0.04354 * loss) - 3.1669;
   return Math.max(0, Math.min(100, raw));
 }
 
-/**
- * Classify a move strictly by Win% loss (Chess.com-calibrated thresholds)
- */
-export function classifyMove({ winLoss, isBest, isBook }) {
+export function classifyMove({ winLoss, winBefore = 50, isBest, isBook }) {
   if (isBook) return "book";
-  if (isBest || winLoss <= 0.5) return "best";
-  if (winLoss <= 2.0) return "excellent";
-  if (winLoss <= 5.0) return "good";
-  if (winLoss <= 10.0) return "inaccuracy";
-  if (winLoss <= 20.0) return "mistake";
+  if (isBest || winLoss <= 0.6) return "best";
+  if (winLoss <= 2.5) return "excellent";
+  if (winLoss <= 6.0) return "good";
+  if (winLoss <= 12.0) return "inaccuracy";
+  // В уже безнадёжной позиции (<12% шансов) не лепим лишние зевки
+  if (winLoss <= 25.0 || winBefore < 12) return "mistake";
   return "blunder";
 }
 
-/**
- * CAPS2-style volatility-weighted game accuracy:
- * - Moves in equal/sharp positions (winBefore ~ 50%) carry higher weight than
- *   inaccuracies in already hopeless (<10%) or completely won (>90%) positions.
- * - Sharp drops and consecutive/clustered mistakes & blunders carry extra penalty,
- *   producing clear separation between accurate and error-prone players.
- */
 export function computeGameAccuracy(moveEntries) {
   if (!moveEntries || !moveEntries.length) return 0;
 
@@ -60,22 +43,18 @@ export function computeGameAccuracy(moveEntries) {
     const winBefore = typeof entry === "number" ? 50 : Math.max(0, Math.min(100, entry.winBefore ?? 50));
     const winLoss = typeof entry === "number" ? 0 : Math.max(0, entry.winLoss ?? 0);
 
-    // Volatility/criticality weight: 1.0 at 50% (sharp/equal), 0.30 at 0%/100% (decided)
-    const criticality = 0.30 + 0.70 * Math.sin((winBefore / 100) * Math.PI);
+    const criticality = 0.25 + 0.75 * Math.sin((winBefore / 100) * Math.PI);
     const dropRatio = (100 - acc) / 100;
-    const dropBoost = 1 + 1.4 * dropRatio * dropRatio;
+    const dropBoost = 1 + 1.25 * dropRatio * dropRatio;
     const weight = criticality * dropBoost;
 
     weightedSum += acc * weight;
     weightTotal += weight;
-    invSum += weight / Math.max(10, acc);
+    invSum += weight / Math.max(12, acc);
 
-    // Extra penalty for a series of mistakes/blunders
-    if (winLoss > 10.0) {
+    if (winLoss > 12.0) {
       badStreak++;
-      if (badStreak >= 2) {
-        streakPenalty += 0.75;
-      }
+      if (badStreak >= 2) streakPenalty += 0.65;
     } else {
       badStreak = 0;
     }
@@ -83,16 +62,11 @@ export function computeGameAccuracy(moveEntries) {
 
   const weightedMean = weightedSum / weightTotal;
   const weightedHarmonic = weightTotal / invSum;
-  const combined = 0.55 * weightedMean + 0.45 * weightedHarmonic - Math.min(6.0, streakPenalty);
+  const combined = 0.60 * weightedMean + 0.40 * weightedHarmonic - Math.min(5.0, streakPenalty);
   return Number(Math.max(0, Math.min(100, combined)).toFixed(1));
 }
 
-/**
- * Wider Chess.com-style estimated game rating (rounded to nearest 50).
- * Anchors to average game Elo when WhiteElo/BlackElo exist in PGN; otherwise anchors at 1000.
- * Clean play can rise +400..+650 above base; collapses can drop down to 150..300.
- */
-export function estimateGameRating({ accuracy, myElo = null, oppElo = null }) {
+export function estimateGameRating({ accuracy, myElo = null, oppElo = null, mistakes = 0, blunders = 0, totalMoves = 1 }) {
   const validMy = Number.isFinite(myElo) && myElo > 100 ? myElo : null;
   const validOpp = Number.isFinite(oppElo) && oppElo > 100 ? oppElo : null;
 
@@ -105,8 +79,13 @@ export function estimateGameRating({ accuracy, myElo = null, oppElo = null }) {
     baseElo = validOpp;
   }
 
-  const perfDelta = Math.max(-450, Math.min(600, (accuracy - 65) * 15));
-  const clampedStep = Math.max(4, Math.min(60, (baseElo + perfDelta) / 50));
+  const moves = Math.max(8, totalMoves);
+  const errorRate = (mistakes + blunders * 1.8) / moves;
+  const perfDelta = Math.max(-500, Math.min(850, (accuracy - 63) * 23));
+  const errorPenalty = Math.min(550, errorRate * 1350);
+
+  const rawRating = baseElo + perfDelta - errorPenalty;
+  const clampedStep = Math.max(4, Math.min(60, rawRating / 50));
   return Math.round(clampedStep) * 50;
 }
 
@@ -124,7 +103,7 @@ export class StockfishEngine {
   constructor() {
     this.worker = null;
     this.ready = false;
-    this.mode = "uninitialized"; // 'local-worker' | 'fallback-heuristic'
+    this.mode = "uninitialized";
     this._currentResolve = null;
     this._readyResolve = null;
     this._latestInfo = null;
@@ -377,7 +356,7 @@ export class StockfishEngine {
       }
 
       const prev = evals[idx - 1];
-      const mover = pos.color; // 'w' or 'b'
+      const mover = pos.color;
 
       const winBeforeWhite = cpToWinPercent(prev.cpWhite, prev.mateWhite);
       const winAfterWhite = cpToWinPercent(cur.cpWhite, cur.mateWhite);
@@ -391,7 +370,7 @@ export class StockfishEngine {
         (prev.bestUci && prev.bestUci === pos.uci) ||
         (cur.mateWhite === 0 && ((mover === "w" && cur.cpWhite > 0) || (mover === "b" && cur.cpWhite < 0)))
       );
-      const classification = classifyMove({ winLoss, isBest, isBook });
+      const classification = classifyMove({ winLoss, winBefore, isBest, isBook });
       const moveAcc = winDropToAccuracy(winLoss);
       const entry = { acc: moveAcc, winBefore, winLoss, classification };
 
@@ -432,12 +411,18 @@ export class StockfishEngine {
       accuracy: whiteAccuracy,
       myElo: parsedWhiteElo,
       oppElo: parsedBlackElo,
+      mistakes: summary.w.mistake,
+      blunders: summary.w.blunder,
+      totalMoves: whiteAllEntries.length,
     });
 
     const blackEstRating = estimateGameRating({
       accuracy: blackAccuracy,
       myElo: parsedBlackElo,
       oppElo: parsedWhiteElo,
+      mistakes: summary.b.mistake,
+      blunders: summary.b.blunder,
+      totalMoves: blackAllEntries.length,
     });
 
     return {
