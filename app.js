@@ -34,6 +34,9 @@ const state = {
   activeTab: "review",
   reviewSubscreen: "board",   // mobile subscreen: 'board' | 'report'
   openingsSubscreen: "board", // mobile subscreen: 'board' | 'list'
+  importModalCloseTimer: null,
+  lastBackExitAt: 0,
+  allowAppExit: false,
 
   // Review state
   reviewBoard: null,
@@ -76,6 +79,7 @@ async function bootstrap() {
   bindOpeningsControls();
   bindSettingsControls();
   bindKeyboardShortcuts();
+  setupBackNavigation();
 
   loadPgnIntoReview(DEMO_PGN, { white: "Player_W", black: "Player_B", event: "Демо: Мат Легаля" });
   renderOpeningsList();
@@ -143,14 +147,24 @@ function initBoards() {
    ========================================================================== */
 
 function setReviewSubscreen(sub) {
-  state.reviewSubscreen = sub === "report" ? "report" : "board";
-  $("view-review").dataset.subscreen = state.reviewSubscreen;
+  const next = sub === "report" ? "report" : "board";
+  const changed = state.reviewSubscreen !== next;
+  state.reviewSubscreen = next;
+  const view = $("view-review");
+  view.classList.toggle("subscreen-switched", changed && next === "board");
+  view.dataset.subscreen = next;
+  state.lastBackExitAt = 0;
   updateSubscreenUi();
 }
 
 function setOpeningsSubscreen(sub) {
-  state.openingsSubscreen = sub === "list" ? "list" : "board";
-  $("view-openings").dataset.subscreen = state.openingsSubscreen;
+  const next = sub === "list" ? "list" : "board";
+  const changed = state.openingsSubscreen !== next;
+  state.openingsSubscreen = next;
+  const view = $("view-openings");
+  view.classList.toggle("subscreen-switched", changed && next === "board");
+  view.dataset.subscreen = next;
+  state.lastBackExitAt = 0;
   updateSubscreenUi();
 }
 
@@ -159,10 +173,83 @@ function updateSubscreenUi() {
 }
 
 function switchTab(tab) {
+  if (state.activeTab === tab) return;
   state.activeTab = tab;
+  state.lastBackExitAt = 0;
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   document.querySelectorAll(".tab-view").forEach((v) => v.classList.toggle("active", v.id === `view-${tab}`));
   if (tab === "settings") refreshModuleStatus();
+}
+
+function pushHistoryGuard() {
+  try {
+    history.pushState({ chesslabGuard: "active" }, "");
+  } catch {
+    // Ignore restricted history environments
+  }
+}
+
+function handleBackNavigation({ fromPopState = false } = {}) {
+  const isMobile = window.innerWidth < 860;
+
+  // 1. Close open modal or mobile slide-in subscreen ("Импорт", "Отчёт", "Дебюты — Список")
+  if (isImportModalOpen()) {
+    closeImportModal();
+    state.lastBackExitAt = 0;
+    if (fromPopState) pushHistoryGuard();
+    return true;
+  }
+
+  if (isMobile && state.activeTab === "review" && state.reviewSubscreen === "report") {
+    setReviewSubscreen("board");
+    if (fromPopState) pushHistoryGuard();
+    return true;
+  }
+
+  if (isMobile && state.activeTab === "openings" && state.openingsSubscreen === "list") {
+    setOpeningsSubscreen("board");
+    if (fromPopState) pushHistoryGuard();
+    return true;
+  }
+
+  // 2. If on "Дебюты" or "Настройки" -> switch back to main tab "Разбор"
+  if (state.activeTab !== "review") {
+    switchTab("review");
+    if (fromPopState) pushHistoryGuard();
+    return true;
+  }
+
+  // 3. Already on main screen ("Разбор")
+  if (!fromPopState) {
+    // On desktop Escape, never exit the browser tab
+    return false;
+  }
+
+  const now = Date.now();
+  if (now - state.lastBackExitAt < 2000) {
+    state.allowAppExit = true;
+    history.back();
+    return false;
+  }
+
+  state.lastBackExitAt = now;
+  showToast("Нажмите «Назад» ещё раз для выхода", 2000);
+  pushHistoryGuard();
+  return true;
+}
+
+function setupBackNavigation() {
+  try {
+    history.replaceState({ chesslabGuard: "root" }, "");
+    history.pushState({ chesslabGuard: "active" }, "");
+  } catch {
+    return;
+  }
+
+  window.addEventListener("popstate", () => {
+    if (state.allowAppExit) return;
+    handleBackNavigation({ fromPopState: true });
+  });
 }
 
 function bindNavigation() {
@@ -854,20 +941,51 @@ function bindReviewControls() {
    Chess.com Public API Import + PGN Modal
    ========================================================================== */
 
+function isImportModalOpen() {
+  const modal = $("importModal");
+  return Boolean(modal && !modal.hidden && modal.classList.contains("is-open"));
+}
+
+function openImportModal() {
+  const modal = $("importModal");
+  if (!modal) return;
+  if (state.importModalCloseTimer) {
+    clearTimeout(state.importModalCloseTimer);
+    state.importModalCloseTimer = null;
+  }
+  $("importUsernameInput").value = state.settings.chessUsername || "";
+  modal.hidden = false;
+  void modal.offsetWidth;
+  modal.classList.add("is-open");
+  state.lastBackExitAt = 0;
+
+  if (state.settings.chessUsername && !$("chessComGamesList").children.length) {
+    fetchChessComGames(state.settings.chessUsername);
+  }
+}
+
+function closeImportModal() {
+  const modal = $("importModal");
+  if (!modal || modal.hidden) return;
+  modal.classList.remove("is-open");
+  if (state.importModalCloseTimer) {
+    clearTimeout(state.importModalCloseTimer);
+  }
+  state.importModalCloseTimer = setTimeout(() => {
+    state.importModalCloseTimer = null;
+    if (!modal.classList.contains("is-open")) {
+      modal.hidden = true;
+    }
+  }, 210);
+}
+
 function bindImportModal() {
   const modal = $("importModal");
-  const openImport = () => {
-    $("importUsernameInput").value = state.settings.chessUsername || "";
-    modal.hidden = false;
-    if (state.settings.chessUsername && !$("chessComGamesList").children.length) {
-      fetchChessComGames(state.settings.chessUsername);
-    }
-  };
-  $("btnOpenImport").addEventListener("click", openImport);
-  $("btnReportImport").addEventListener("click", openImport);
-  $("btnCloseImport").addEventListener("click", () => { modal.hidden = true; });
+  $("btnOpenImport").addEventListener("click", openImportModal);
+  $("btnReportImport").addEventListener("click", openImportModal);
+  $("btnCloseImport").addEventListener("click", closeImportModal);
   modal.addEventListener("click", (e) => {
-    if (e.target === modal) modal.hidden = true;
+    if (e.target === modal) closeImportModal();
   });
 
   document.querySelectorAll("[data-import-tab]").forEach((btn) => {
@@ -892,7 +1010,7 @@ function bindImportModal() {
     const pgn = $("pgnPasteInput").value.trim();
     if (!pgn) return showToast("Вставь PGN");
     if (loadPgnIntoReview(pgn)) {
-      modal.hidden = true;
+      closeImportModal();
       switchTab("review");
       setReviewSubscreen("report");
       showToast("Партия загружена — нажми «Анализ»");
@@ -953,7 +1071,7 @@ async function fetchChessComGames(username) {
           result: pgnRes,
           event: `Chess.com ${g.time_class || ""}`,
         });
-        $("importModal").hidden = true;
+        closeImportModal();
         switchTab("review");
         setReviewSubscreen("report");
         showToast("Партия импортирована! Нажми «Анализ»");
@@ -1393,7 +1511,22 @@ async function refreshModuleStatus() {
 
 function bindKeyboardShortcuts() {
   window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (isImportModalOpen()) {
+        e.preventDefault();
+        closeImportModal();
+        return;
+      }
+      if (!["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+        if (handleBackNavigation({ fromPopState: false })) {
+          e.preventDefault();
+        }
+      }
+      return;
+    }
+
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+    if (isImportModalOpen()) return;
     if (state.activeTab !== "review") return;
     if (e.key === "ArrowRight") goToPly(state.currentPly + 1, true);
     else if (e.key === "ArrowLeft") goToPly(state.currentPly - 1, true);

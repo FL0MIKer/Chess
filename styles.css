@@ -228,6 +228,7 @@ button, input, select, textarea {
 
 .tab-view.active {
   display: block;
+  animation: tabViewEnter 0.2s ease-out;
 }
 
 .workspace-grid {
@@ -1561,10 +1562,18 @@ button, input, select, textarea {
   display: grid;
   place-items: center;
   padding: 14px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease-out;
 }
 
 .modal-backdrop[hidden] {
   display: none;
+}
+
+.modal-backdrop.is-open {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .modal-sheet {
@@ -1577,6 +1586,14 @@ button, input, select, textarea {
   padding: 16px;
   border: 1px solid var(--border);
   box-shadow: 0 16px 40px rgba(0,0,0,0.3);
+  opacity: 0;
+  transform: translateY(10px) scale(0.96);
+  transition: transform 0.21s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.19s ease-out;
+}
+
+.modal-backdrop.is-open .modal-sheet {
+  opacity: 1;
+  transform: translateY(0) scale(1);
 }
 
 .modal-header {
@@ -2036,4 +2053,83 @@ button, input, select, textarea {
   box-shadow: none;
   transform: none;
   cursor: not-allowed;
+}
+
+
+/* ==========================================================================
+   Smooth Screen, Subscreen Panel & Toast Transitions
+   ========================================================================== */
+
+@keyframes tabViewEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes panelOverlayEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.975);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes boardReturnEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes toastFadeIn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.toast:not([hidden]) {
+  animation: toastFadeIn 0.18s ease-out;
+}
+
+@media (max-width: 859px) {
+  #view-review[data-subscreen="report"] .report-column,
+  #view-openings[data-subscreen="list"] .openings-list-column {
+    animation: panelOverlayEnter 0.21s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  #view-review[data-subscreen="board"].subscreen-switched .board-column,
+  #view-openings[data-subscreen="board"].subscreen-switched .board-column {
+    animation: boardReturnEnter 0.18s ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-view.active,
+  .report-column,
+  .openings-list-column,
+  .board-column,
+  .toast:not([hidden]) {
+    animation: none !important;
+  }
+  .modal-backdrop,
+  .modal-sheet {
+    transition: none !important;
+  }
 }
