@@ -152,44 +152,25 @@ function setOpeningsSubscreen(sub) {
 }
 
 function updateSubscreenUi() {
-  const btn = $("btnToggleSubscreen");
-  const label = $("btnToggleSubscreenLabel");
+  // Subscreen controls live inline inside each view (zero topbar overhead)
+}
 
-  if (state.activeTab === "review") {
-    btn.hidden = false;
-    label.textContent = state.reviewSubscreen === "board" ? "Отчёт" : "← Доска";
-  } else if (state.activeTab === "openings") {
-    btn.hidden = false;
-    label.textContent = state.openingsSubscreen === "board" ? "Список" : "← Доска";
-  } else {
-    btn.hidden = true;
-  }
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll(".tab-view").forEach((v) => v.classList.toggle("active", v.id === `view-${tab}`));
+  if (tab === "settings") refreshModuleStatus();
 }
 
 function bindNavigation() {
   document.querySelectorAll(".nav-item").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const tab = btn.dataset.tab;
-      state.activeTab = tab;
-      document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b === btn));
-      document.querySelectorAll(".tab-view").forEach((v) => v.classList.toggle("active", v.id === `view-${tab}`));
-      $("btnOpenImport").hidden = tab !== "review";
-      updateSubscreenUi();
-      if (tab === "settings") refreshModuleStatus();
-    });
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
   });
 
-  $("btnToggleSubscreen").addEventListener("click", () => {
-    if (state.activeTab === "review") {
-      setReviewSubscreen(state.reviewSubscreen === "board" ? "report" : "board");
-    } else if (state.activeTab === "openings") {
-      setOpeningsSubscreen(state.openingsSubscreen === "board" ? "list" : "board");
-    }
-  });
-
-  $("btnWatchReview").addEventListener("click", () => {
-    setReviewSubscreen("board");
-  });
+  $("btnOpenReport").addEventListener("click", () => setReviewSubscreen("report"));
+  $("btnWatchReview").addEventListener("click", () => setReviewSubscreen("board"));
+  $("btnOpenOpeningsList").addEventListener("click", () => setOpeningsSubscreen("list"));
+  $("btnCloseOpeningsList").addEventListener("click", () => setOpeningsSubscreen("board"));
 }
 
 /* ==========================================================================
@@ -801,13 +782,15 @@ function bindReviewControls() {
 
 function bindImportModal() {
   const modal = $("importModal");
-  $("btnOpenImport").addEventListener("click", () => {
+  const openImport = () => {
     $("importUsernameInput").value = state.settings.chessUsername || "";
     modal.hidden = false;
     if (state.settings.chessUsername && !$("chessComGamesList").children.length) {
       fetchChessComGames(state.settings.chessUsername);
     }
-  });
+  };
+  $("btnOpenImport").addEventListener("click", openImport);
+  $("btnReportImport").addEventListener("click", openImport);
   $("btnCloseImport").addEventListener("click", () => { modal.hidden = true; });
   modal.addEventListener("click", (e) => {
     if (e.target === modal) modal.hidden = true;
@@ -836,6 +819,7 @@ function bindImportModal() {
     if (!pgn) return showToast("Вставь PGN");
     if (loadPgnIntoReview(pgn)) {
       modal.hidden = true;
+      switchTab("review");
       setReviewSubscreen("report");
       showToast("Партия загружена — нажми «Анализ»");
     }
@@ -896,6 +880,7 @@ async function fetchChessComGames(username) {
           event: `Chess.com ${g.time_class || ""}`,
         });
         $("importModal").hidden = true;
+        switchTab("review");
         setReviewSubscreen("report");
         showToast("Партия импортирована! Нажми «Анализ»");
       });

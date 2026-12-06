@@ -58,7 +58,7 @@
   --radius-md: 12px;
   --radius-lg: 16px;
 
-  --topbar-height: 40px;
+  --topbar-height: 0px;
   --nav-height: 56px;
   --coach-height: 106px;
   --strip-height: 36px;
@@ -1886,4 +1886,42 @@ button, input, select, textarea {
     right: 0;
     bottom: 0;
   }
+}
+
+
+/* Compact inline action buttons (replaces removed topbar) */
+.strip-action-btn {
+  height: 100%;
+  padding: 0 10px;
+  border: none;
+  border-left: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.strip-action-btn:hover {
+  background: var(--surface-hover);
+}
+
+.coach-pill-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid #D7D3CA;
+  background: #EFECE6;
+  color: #262421;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.coach-pill-btn:active {
+  background: #E2DED5;
 }
