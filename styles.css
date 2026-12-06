@@ -58,9 +58,9 @@
   --radius-md: 12px;
   --radius-lg: 16px;
 
-  --topbar-height: 48px;
-  --nav-height: 58px;
-  --coach-height: 86px;
+  --topbar-height: 40px;
+  --nav-height: 56px;
+  --coach-height: 106px;
   --strip-height: 36px;
   --engine-line-height: 28px;
   --eval-bar-height: 18px;
@@ -141,9 +141,9 @@ button, input, select, textarea {
 }
 
 .brand-mark {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
   background: var(--accent);
   box-shadow: 0 2px 0 var(--accent-shadow);
   color: #FFFFFF;
@@ -186,7 +186,7 @@ button, input, select, textarea {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 6px 11px;
+  padding: 4px 10px;
   border-radius: 9px;
   border: none;
   background: linear-gradient(180deg, var(--btn-sec-top) 0%, var(--btn-sec-bottom) 100%);
@@ -1753,11 +1753,11 @@ button, input, select, textarea {
     justify-content: space-between;
   }
 
-  /* Constrained Review board via min(...) — full width now that eval bar is horizontal */
+  /* Constrained Review board via min(...) with compact 40px topbar & 106px coach bar */
   #view-review {
     --board-size: min(
       calc(100vw - 16px),
-      calc(100dvh - var(--topbar-height) - var(--nav-height) - env(safe-area-inset-bottom, 0px) - var(--strip-height) - var(--coach-height) - var(--engine-line-height) - var(--eval-bar-height) - var(--dock-height) - 48px)
+      calc(100dvh - var(--topbar-height) - var(--nav-height) - env(safe-area-inset-bottom, 0px) - var(--strip-height) - var(--coach-height) - var(--engine-line-height) - var(--eval-bar-height) - var(--dock-height) - 44px)
     );
   }
 

@@ -20,7 +20,7 @@ const DEMO_PGN = `[Event "Demo Game"]
 
 const DEFAULT_SETTINGS = {
   chessUsername: "",
-  theme: "light",
+  theme: "dark",
   pieceSet: "local",
   soundEnabled: true,
   engineDepth: 12,
@@ -167,20 +167,12 @@ function updateSubscreenUi() {
 }
 
 function bindNavigation() {
-  const titles = {
-    review: ["Разбор партии", "Локальный Stockfish + ИИ-тренер"],
-    openings: ["Дебюты и ловушки", "Разбор идей, проверка и повтор ошибок"],
-    settings: ["Настройки", "Chess.com, Gemini API и данные"],
-  };
-
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => {
       const tab = btn.dataset.tab;
       state.activeTab = tab;
       document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b === btn));
       document.querySelectorAll(".tab-view").forEach((v) => v.classList.toggle("active", v.id === `view-${tab}`));
-      $("topbarTitle").textContent = titles[tab][0];
-      $("topbarSubtitle").textContent = titles[tab][1];
       $("btnOpenImport").hidden = tab !== "review";
       updateSubscreenUi();
       if (tab === "settings") refreshModuleStatus();
