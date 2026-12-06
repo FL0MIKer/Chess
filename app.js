@@ -169,7 +169,7 @@ function updateSubscreenUi() {
 function bindNavigation() {
   const titles = {
     review: ["Разбор партии", "Локальный Stockfish + ИИ-тренер"],
-    openings: ["Дебюты и ловушки", "Разбор идей, проверка и SRS"],
+    openings: ["Дебюты и ловушки", "Разбор идей, проверка и повтор ошибок"],
     settings: ["Настройки", "Chess.com, Gemini API и данные"],
   };
 
@@ -374,7 +374,7 @@ function updateCoachBubble(moveData) {
   const cls = moveData.classification || "book";
   const meta = getBadgeMeta(cls);
   badgeEl.className = `inline-badge ${meta.cls}`;
-  badgeEl.textContent = meta.symbol;
+  badgeEl.innerHTML = meta.svg;
 
   $("coachHeadline").textContent = offline.headline;
   const coachTextEl = $("coachText");
@@ -508,7 +508,7 @@ function renderBreakdownTable(summary) {
         <div class="bd-row">
           <span>${r.label}</span>
           <span class="bd-num">${wVal}</span>
-          <span class="bd-icon-cell"><span class="inline-badge ${meta.cls}">${meta.symbol}</span></span>
+          <span class="bd-icon-cell"><span class="inline-badge ${meta.cls}">${meta.svg}</span></span>
           <span class="bd-num">${bVal}</span>
         </div>
       `;
@@ -895,8 +895,9 @@ function renderOpeningPosition(playAudio = false) {
   if (playAudio && lastMv) sound.playForMove(lastMv);
 
   const badge = $("openingBadge");
-  badge.className = "inline-badge badge-book";
-  badge.textContent = "📖";
+  const bookMeta = getBadgeMeta("book");
+  badge.className = `inline-badge ${bookMeta.cls}`;
+  badge.innerHTML = bookMeta.svg;
 
   const coachTextEl = $("openingCoachText");
 
@@ -910,14 +911,15 @@ function renderOpeningPosition(playAudio = false) {
     $("btnOpPrev").disabled = true;
     $("btnOpNext").disabled = true;
     if (state.openingStep >= op.steps.length) {
-      badge.className = "inline-badge badge-best";
-      badge.textContent = "★";
+      const bestMeta = getBadgeMeta("best");
+      badge.className = `inline-badge ${bestMeta.cls}`;
+      badge.innerHTML = bestMeta.svg;
       $("openingHeadline").textContent = "Линия пройдена без ошибок!";
       coachTextEl.textContent = "Отличная память. Выбери другой дебют или повтори ещё раз.";
       $("btnOpeningHint").disabled = true;
     } else {
       $("openingHeadline").textContent = `Твой ход (${op.color === "w" ? "белые" : "чёрные"})`;
-      coachTextEl.textContent = `Сделай верный ход по линии «${op.name}». Если ошибёшься, позиция уйдёт в SRS-колоду.`;
+      coachTextEl.textContent = `Сделай верный ход по линии «${op.name}». Если ошибёшься, позиция попадёт в «Повтор ошибок».`;
       $("btnOpeningHint").disabled = false;
     }
   }
@@ -949,6 +951,9 @@ function handleOpeningMoveAttempt(from, to) {
         lastMove: { from: mv.from, to: mv.to },
         badge: { square: mv.to, type: "best" },
       });
+      const okMeta = getBadgeMeta("best");
+      $("openingBadge").className = `inline-badge ${okMeta.cls}`;
+      $("openingBadge").innerHTML = okMeta.svg;
       $("openingHeadline").textContent = `Верно! (${mv.san})`;
       $("openingCoachText").textContent = card.note || "Карточка перенесена на следующий интервал повторения.";
       $("openingCoachText").scrollTop = 0;
@@ -956,6 +961,9 @@ function handleOpeningMoveAttempt(from, to) {
       sound.playError();
       srsStore.markResult(card.id, false);
       showOpeningHint();
+      const wrongMeta = getBadgeMeta("mistake");
+      $("openingBadge").className = `inline-badge ${wrongMeta.cls}`;
+      $("openingBadge").innerHTML = wrongMeta.svg;
       $("openingHeadline").textContent = `Не совсем (${mv.san})`;
       $("openingCoachText").textContent = `Нужно играть ${card.expectedSan}. Посмотри на зелёную стрелку и попробуй снова.`;
       $("openingCoachText").scrollTop = 0;
@@ -1005,10 +1013,11 @@ function handleOpeningMoveAttempt(from, to) {
     });
     updateSrsCounter();
     showOpeningHint();
-    $("openingBadge").className = "inline-badge badge-mistake";
-    $("openingBadge").textContent = "?";
+    const errMeta = getBadgeMeta("mistake");
+    $("openingBadge").className = `inline-badge ${errMeta.cls}`;
+    $("openingBadge").innerHTML = errMeta.svg;
     $("openingHeadline").textContent = `Ошибка: ${mv.san}`;
-    $("openingCoachText").textContent = `В этой позиции лучше ${expected.san}. Позиция добавлена в SRS-колоду на повторение.`;
+    $("openingCoachText").textContent = `В этой позиции лучше ${expected.san}. Позиция добавлена в «Повтор ошибок».`;
     $("openingCoachText").scrollTop = 0;
   }
   return true;
@@ -1042,7 +1051,7 @@ function startNextSrsCard() {
 
   if (!due.length) {
     state.activeSrsCard = null;
-    $("openingHeadline").textContent = "SRS-колода пуста!";
+    $("openingHeadline").textContent = "Ошибок к повтору нет!";
     $("openingCoachText").textContent = "Все сложные позиции повторены. Ошибки из режима «Проверка» будут попадать сюда автоматически.";
     $("openingCoachText").scrollTop = 0;
     $("btnOpeningHint").disabled = true;
@@ -1055,7 +1064,7 @@ function startNextSrsCard() {
   state.openingBoard.setPosition({ fen: card.fen });
   $("btnOpeningHint").disabled = false;
   $("btnOpNext").disabled = false;
-  $("openingHeadline").textContent = `SRS: ${card.openingName}`;
+  $("openingHeadline").textContent = `Повтор: ${card.openingName}`;
   $("openingCoachText").textContent = "Вспомни правильный ход в этой позиции.";
   $("openingCoachText").scrollTop = 0;
 }
@@ -1168,7 +1177,7 @@ async function refreshModuleStatus() {
   const items = [
     ["Stockfish (lib/)", mode === "local-worker" ? "✅ Локальный Web Worker" : "⚠️ Не найден (демо-режим)"],
     ["Фигуры (pieces/)", hasLocalPiece ? "✅ 12 локальных SVG" : "ℹ️ Авто-fallback (Fresca SVG)"],
-    ["SRS-карточек в памяти", `${srsStore.cards.length} (к повтору: ${srsStore.getDueCards().length})`],
+    ["Позиций в повторе ошибок", `${srsStore.cards.length} (к повтору: ${srsStore.getDueCards().length})`],
   ];
 
   list.innerHTML = items

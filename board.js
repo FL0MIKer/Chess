@@ -9,16 +9,16 @@ const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const RANKS = ["8", "7", "6", "5", "4", "3", "2", "1"];
 
 const BADGE_META = {
-  brilliant:  { symbol: "!!", cls: "badge-brilliant" },
-  great:      { symbol: "!",  cls: "badge-great" },
-  best:       { symbol: "★",  cls: "badge-best" },
-  excellent:  { symbol: "👍", cls: "badge-excellent" },
-  good:       { symbol: "✓",  cls: "badge-good" },
-  book:       { symbol: "📖", cls: "badge-book" },
-  inaccuracy: { symbol: "?!", cls: "badge-inaccuracy" },
-  mistake:    { symbol: "?",  cls: "badge-mistake" },
-  miss:       { symbol: "✕",  cls: "badge-miss" },
-  blunder:    { symbol: "??", cls: "badge-blunder" },
+  brilliant:  { cls: "badge-brilliant",  svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3.5" width="4.4" height="11.2" rx="2.2" fill="currentColor"/><circle cx="7.2" cy="18.6" r="2.3" fill="currentColor"/><rect x="14.6" y="3.5" width="4.4" height="11.2" rx="2.2" fill="currentColor"/><circle cx="16.8" cy="18.6" r="2.3" fill="currentColor"/></svg>' },
+  great:      { cls: "badge-great",      svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9.6" y="3.5" width="4.8" height="11.2" rx="2.4" fill="currentColor"/><circle cx="12" cy="18.6" r="2.5" fill="currentColor"/></svg>' },
+  best:       { cls: "badge-best",       svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12.0,3.2 14.4,9.3 20.9,9.7 15.9,13.9 17.5,20.2 12.0,16.7 6.5,20.2 8.1,13.9 3.1,9.7 9.6,9.3" fill="currentColor"/></svg>' },
+  excellent:  { cls: "badge-excellent",  svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="10.5" width="4" height="9" rx="1.4" fill="currentColor"/><path d="M9 10.6l2.6-5.7c.4-.9 1.4-1.3 2.3-.9.9.4 1.3 1.3 1 2.2L14 9.5h4.3c1.3 0 2.3 1.2 2 2.5l-1.1 5.6c-.2 1.1-1.2 1.9-2.3 1.9H9v-8.9z" fill="currentColor"/></svg>' },
+  good:       { cls: "badge-good",       svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.6l4.6 4.6L19 7.8" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>' },
+  book:       { cls: "badge-book",       svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.1 6.7C9.2 5.6 6.8 5.3 4.2 5.8c-.5.1-.9.6-.9 1.1v10.3c0 .7.6 1.2 1.3 1.1 2.4-.4 4.6-.1 6.5 1V6.7zM12.9 6.7c1.9-1.1 4.3-1.4 6.9-.9.5.1.9.6.9 1.1v10.3c0 .7-.6 1.2-1.3 1.1-2.4-.4-4.6-.1-6.5 1V6.7z" fill="currentColor"/></svg>' },
+  inaccuracy: { cls: "badge-inaccuracy", svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.8 8.3c0-2.5 2-4.4 4.7-4.4 2.6 0 4.5 1.5 4.5 3.9 0 1.7-.9 2.8-2.2 3.6-.8.5-1.1.9-1.1 1.8v.8H6.8v-1c0-1.6.6-2.5 1.8-3.3.9-.6 1.4-1 1.4-1.8 0-.9-.6-1.4-1.6-1.4-1 0-1.7.6-1.8 1.8H3.8z" fill="currentColor"/><circle cx="8.3" cy="18.5" r="1.95" fill="currentColor"/><rect x="16" y="4" width="3.7" height="10.4" rx="1.85" fill="currentColor"/><circle cx="17.85" cy="18.5" r="1.95" fill="currentColor"/></svg>' },
+  mistake:    { cls: "badge-mistake",    svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.2 8.6C7.2 5.7 9.5 3.6 12.5 3.6c2.9 0 5.1 1.8 5.1 4.5 0 1.9-1 3.1-2.5 4-.9.5-1.3 1-1.3 2v.8h-3.4v-1c0-1.8.7-2.8 2.1-3.7 1-.6 1.6-1.1 1.6-2 0-1-.7-1.6-1.8-1.6-1.2 0-1.9.7-2 2H7.2z" fill="currentColor"/><circle cx="12.1" cy="18.6" r="2.25" fill="currentColor"/></svg>' },
+  miss:       { cls: "badge-miss",       svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.8 6.8l10.4 10.4M17.2 6.8L6.8 17.2" fill="none" stroke="currentColor" stroke-width="3.7" stroke-linecap="round"/></svg>' },
+  blunder:    { cls: "badge-blunder",    svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.2 8.5c0-2.4 1.9-4.3 4.5-4.3 2.5 0 4.3 1.5 4.3 3.8 0 1.7-.9 2.7-2.1 3.5-.7.5-1 .9-1 1.7v.8H5.2v-1c0-1.5.6-2.4 1.7-3.2.8-.6 1.3-1 1.3-1.7 0-.8-.6-1.3-1.5-1.3-.9 0-1.6.6-1.7 1.7H2.2z" fill="currentColor"/><circle cx="6.6" cy="18.5" r="1.85" fill="currentColor"/><path d="M13 8.5c0-2.4 1.9-4.3 4.5-4.3 2.5 0 4.3 1.5 4.3 3.8 0 1.7-.9 2.7-2.1 3.5-.7.5-1 .9-1 1.7v.8H16v-1c0-1.5.6-2.4 1.7-3.2.8-.6 1.3-1 1.3-1.7 0-.8-.6-1.3-1.5-1.3-.9 0-1.6.6-1.7 1.7H13z" fill="currentColor"/><circle cx="17.4" cy="18.5" r="1.85" fill="currentColor"/></svg>' },
 };
 
 // Module-level local-pieces probe & URL cache (shared across all board instances)
@@ -551,7 +551,10 @@ export class ChessBoardUI {
     const meta = getBadgeMeta(this.badge.type);
     this.badgeSlot.style.transform = this._squareToTransform(this.badge.square);
     this.badgeEl.className = `sq-badge ${meta.cls}`;
-    this.badgeEl.textContent = meta.symbol;
+    if (this.badgeEl.dataset.badgeType !== this.badge.type) {
+      this.badgeEl.dataset.badgeType = this.badge.type;
+      this.badgeEl.innerHTML = meta.svg;
+    }
     this.badgeSlot.hidden = false;
   }
 
