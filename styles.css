@@ -2217,3 +2217,63 @@ button, input, select, textarea {
     transition: none !important;
   }
 }
+
+
+/* Uniform single-line fields in AI Coach settings card (fixed height, no resize) */
+.ai-settings-card .field input {
+  height: 42px;
+  min-height: 42px;
+  max-height: 42px;
+  padding: 0 12px;
+  line-height: 40px;
+  resize: none;
+  font-size: 13.5px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  transition: border-color 0.15s ease;
+}
+
+.ai-settings-card .field input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.input-with-toggle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.ai-settings-card .input-with-toggle input {
+  width: 100%;
+  padding-right: 42px;
+}
+
+.input-eye-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.input-eye-btn:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.input-eye-btn svg[hidden] {
+  display: none;
+}

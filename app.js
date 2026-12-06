@@ -10,7 +10,7 @@ import { buildOfflineCoachComment, askGeminiCoach, clearCoachModelCache } from "
 import { STARTER_OPENINGS, srsStore } from "./openings.js";
 import { sound } from "./sound.js";
 
-const APP_VERSION = "v21";
+const APP_VERSION = "v22";
 const SETTINGS_KEY = "chesslab_settings_v1";
 const DEMO_PGN = `[Event "Demo Game"]
 [White "Player_W"]
@@ -676,7 +676,8 @@ function updateEngineLineBar(moveData) {
 
 function updateCoachBubble(moveData) {
   const badgeEl = $("coachMoveBadge");
-  const offline = buildOfflineCoachComment(moveData);
+  const prevFen = state.currentPly > 0 ? state.positions[state.currentPly - 1]?.fen : null;
+  const offline = buildOfflineCoachComment(moveData, { Chess: state.Chess, prevFen });
 
   const cls = moveData.classification || "book";
   const meta = getBadgeMeta(cls);
@@ -1457,8 +1458,26 @@ function bindSettingsControls() {
   $("setPieceSet").value = state.settings.pieceSet;
   $("setSoundEnabled").checked = state.settings.soundEnabled;
   $("setEngineDepth").value = String(state.settings.engineDepth);
-  $("setGeminiKeys").value = state.settings.geminiKeys;
+  // Preserve full compatibility with existing localStorage geminiKeys (single or multiline)
+  const storedKeysDisplay = String(state.settings.geminiKeys || "")
+    .split(/[\r\n,]+/)
+    .map((k) => k.trim())
+    .filter(Boolean)
+    .join(", ");
+  $("setGeminiKeys").value = storedKeysDisplay;
   $("setGeminiBaseUrl").value = state.settings.geminiBaseUrl;
+
+  const toggleKeyBtn = $("btnToggleApiKey");
+  if (toggleKeyBtn) {
+    toggleKeyBtn.addEventListener("click", () => {
+      const input = $("setGeminiKeys");
+      const showPlain = input.type === "password";
+      input.type = showPlain ? "text" : "password";
+      $("iconEyeShow").hidden = showPlain;
+      $("iconEyeHide").hidden = !showPlain;
+      toggleKeyBtn.title = showPlain ? "Скрыть ключ" : "Показать ключ";
+    });
+  }
 
   $("btnSaveProfile").addEventListener("click", () => {
     state.settings.chessUsername = $("setChessUsername").value.trim();
@@ -1497,13 +1516,13 @@ function bindSettingsControls() {
   });
 
   $("btnSaveAi").addEventListener("click", () => {
-    state.settings.geminiKeys = $("setGeminiKeys").value
-      .split(/\r?\n/)
+    const cleanedKeys = $("setGeminiKeys").value
+      .split(/[\r\n,]+/)
       .map((k) => k.trim())
-      .filter(Boolean)
-      .join("\n");
+      .filter(Boolean);
+    state.settings.geminiKeys = cleanedKeys.join("\n");
     state.settings.geminiBaseUrl = $("setGeminiBaseUrl").value.trim().replace(/\/+$/, "");
-    $("setGeminiKeys").value = state.settings.geminiKeys;
+    $("setGeminiKeys").value = cleanedKeys.join(", ");
     $("setGeminiBaseUrl").value = state.settings.geminiBaseUrl;
     clearCoachModelCache();
     saveSettings();
