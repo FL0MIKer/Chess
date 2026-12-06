@@ -7,6 +7,7 @@
  */
 
 import { formatEval } from "./engine.js";
+import { formatSanHtml, escapeHtml } from "./board.js";
 
 const CLASS_LABELS_RU = {
   brilliant:  "Блестящий ход",
@@ -31,18 +32,19 @@ export function getClassificationLabel(cls) {
 export function buildOfflineCoachComment(moveData) {
   if (!moveData || !moveData.classification) {
     if (moveData && moveData.ply > 0 && moveData.san) {
-      const moveLabel = moveData.moveNumber
-        ? (moveData.color === "b"
-            ? `${moveData.moveNumber}...${moveData.san}`
-            : `${moveData.moveNumber}. ${moveData.san}`)
-        : moveData.san;
+      const numPrefix = moveData.moveNumber
+        ? (moveData.color === "b" ? `${moveData.moveNumber}...` : `${moveData.moveNumber}. `)
+        : "";
+      const sanHtml = formatSanHtml(moveData.san, moveData.color);
       return {
-        headline: `Ход ${moveLabel}`,
+        headline: `Ход ${numPrefix}${moveData.san}`,
+        headlineHtml: `Ход ${escapeHtml(numPrefix)}${sanHtml}`,
         text: "Анализ ещё не запущен. Открой «Отчёт» и нажми «Анализ», чтобы увидеть оценку и разбор ошибок.",
       };
     }
     return {
       headline: "Начальная позиция",
+      headlineHtml: "Начальная позиция",
       text: "Листай ходы кнопкой «Далее» или открой «Отчёт» и нажми «Анализ».",
     };
   }
@@ -50,41 +52,52 @@ export function buildOfflineCoachComment(moveData) {
   const label = getClassificationLabel(moveData.classification);
   const evText = formatEval(moveData.evalCp ?? 0, moveData.evalMate);
   const bestHint = moveData.bestSan || moveData.bestUci || "";
+  const sanHtml = formatSanHtml(moveData.san, moveData.color);
 
   switch (moveData.classification) {
     case "book":
       return {
-        headline: label,
+        headline: `${label} (${moveData.san})`,
+        headlineHtml: `${escapeHtml(label)} (${sanHtml})`,
         text: `Ход ${moveData.san} — известное дебютное продолжение. Позиция остаётся в рамках теории (${evText}).`,
       };
     case "best":
     case "excellent":
       return {
-        headline: label,
+        headline: `${label} (${moveData.san})`,
+        headlineHtml: `${escapeHtml(label)} (${sanHtml})`,
         text: `${moveData.san} — точный ход, который удерживает или усиливает позицию (${evText}).`,
       };
     case "good":
       return {
-        headline: label,
+        headline: `${label} (${moveData.san})`,
+        headlineHtml: `${escapeHtml(label)} (${sanHtml})`,
         text: `Надёжный ход ${moveData.san}.${bestHint ? ` Чуть точнее было ${bestHint}.` : ""}`,
       };
     case "inaccuracy":
       return {
         headline: `${label} (${moveData.san}?!)`,
+        headlineHtml: `${escapeHtml(label)} (${sanHtml}?!)`,
         text: `Позиция немного просела (${evText}).${bestHint ? ` Сильнее выглядело ${bestHint}.` : ""}`,
       };
     case "mistake":
       return {
         headline: `${label} (${moveData.san}?)`,
+        headlineHtml: `${escapeHtml(label)} (${sanHtml}?)`,
         text: `Ход ${moveData.san} отдаёт инициативу или материал (${evText}).${bestHint ? ` Лучший ответ движка: ${bestHint}.` : ""}`,
       };
     case "blunder":
       return {
         headline: `${label} (${moveData.san}??)`,
+        headlineHtml: `${escapeHtml(label)} (${sanHtml}??)`,
         text: `Критическая ошибка — оценка резко изменилась до ${evText}.${bestHint ? ` Нужно было играть ${bestHint}.` : ""} Нажми «Вариант», чтобы увидеть наказание.`,
       };
     default:
-      return { headline: label, text: `Ход ${moveData.san} (оценка ${evText}).` };
+      return {
+        headline: `${label} (${moveData.san})`,
+        headlineHtml: `${escapeHtml(label)} (${sanHtml})`,
+        text: `Ход ${moveData.san} (оценка ${evText}).`,
+      };
   }
 }
 

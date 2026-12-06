@@ -61,6 +61,15 @@
         <div class="workspace-grid">
           <!-- Subscreen 1 (Mobile: "Доска" locked 100dvh) / Left Column (PC) -->
           <div class="board-column">
+            <!-- Horizontal Move Strip at top of board column (Chess.com style) -->
+            <div class="move-strip-wrap">
+              <button id="btnFirst" class="strip-arrow strip-edge" title="В начало (Home)" aria-label="В начало">|&lt;</button>
+              <button id="btnStripPrev" class="strip-arrow" title="Назад (←)" aria-label="Предыдущий ход">‹</button>
+              <div id="moveStrip" class="move-strip" role="list"></div>
+              <button id="btnStripNext" class="strip-arrow" title="Вперёд (→)" aria-label="Следующий ход">›</button>
+              <button id="btnLast" class="strip-arrow strip-edge" title="В конец (End)" aria-label="В конец">&gt;|</button>
+            </div>
+
             <!-- Fixed-height Coach Bar (strictly no buttons inside, text scrolls internally) -->
             <div class="coach-bar">
               <div class="coach-avatar" title="ИИ-тренер">
@@ -78,7 +87,7 @@
               </div>
               <div class="coach-bubble">
                 <div class="coach-header">
-                  <span id="coachMoveBadge" class="inline-badge badge-book"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.1 6.7C9.2 5.6 6.8 5.3 4.2 5.8c-.5.1-.9.6-.9 1.1v10.3c0 .7.6 1.2 1.3 1.1 2.4-.4 4.6-.1 6.5 1V6.7zM12.9 6.7c1.9-1.1 4.3-1.4 6.9-.9.5.1.9.6.9 1.1v10.3c0 .7-.6 1.2-1.3 1.1-2.4-.4-4.6-.1-6.5 1V6.7z" fill="currentColor"/></svg></span>
+                  <span id="coachMoveBadge" class="inline-badge badge-book"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.1 6.5C9.1 5.5 6.6 5.2 3.9 5.7c-.5.1-.9.6-.9 1.1v10.2c0 .7.6 1.2 1.3 1.1 2.5-.4 4.8-.1 6.8.9V6.5zM12.9 6.5c2-1 4.5-1.3 7.2-.8.5.1.9.6.9 1.1v10.2c0 .7-.6 1.2-1.3 1.1-2.5-.4-4.8-.1-6.8.9V6.5z" fill="currentColor"/></svg></span>
                   <strong id="coachHeadline">Готов к разбору</strong>
                   <span id="coachEvalPill" class="eval-pill">0.00</span>
                 </div>
@@ -88,6 +97,14 @@
               </div>
             </div>
 
+            <!-- Fixed-height (28px) Stockfish Best/Punishment Line Bar -->
+            <button id="engineLineBar" class="engine-line-bar" type="button" title="Нажми, чтобы проиграть вариант на доске" disabled>
+              <span id="engineLineTag" class="engine-line-tag">Лучшее</span>
+              <span id="engineLineEval" class="engine-line-eval">—</span>
+              <span id="engineLineMoves" class="engine-line-moves">Запусти анализ в «Отчёте»</span>
+              <span class="engine-line-play" aria-hidden="true">▶</span>
+            </button>
+
             <!-- Eval Bar + Board Stage (constrained via min(...) on mobile) -->
             <div class="board-stage">
               <div class="eval-bar-wrap" title="Шкала оценки позиции">
@@ -95,15 +112,6 @@
                 <span id="evalBarLabel" class="eval-bar-label">0.0</span>
               </div>
               <div id="reviewBoard" class="chess-board" aria-label="Шахматная доска"></div>
-            </div>
-
-            <!-- Horizontal Move Strip with |< < > >| -->
-            <div class="move-strip-wrap">
-              <button id="btnFirst" class="strip-arrow strip-edge" title="В начало (Home)" aria-label="В начало">|&lt;</button>
-              <button id="btnStripPrev" class="strip-arrow" title="Назад (←)" aria-label="Предыдущий ход">‹</button>
-              <div id="moveStrip" class="move-strip" role="list"></div>
-              <button id="btnStripNext" class="strip-arrow" title="Вперёд (→)" aria-label="Следующий ход">›</button>
-              <button id="btnLast" class="strip-arrow strip-edge" title="В конец (End)" aria-label="В конец">&gt;|</button>
             </div>
 
             <!-- Fixed Bottom Action Dock (Chess.com style: Объяснить / Вариант / Поворот + Далее) -->
@@ -219,7 +227,7 @@
               </div>
               <div class="coach-bubble">
                 <div class="coach-header">
-                  <span id="openingBadge" class="inline-badge badge-book"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.1 6.7C9.2 5.6 6.8 5.3 4.2 5.8c-.5.1-.9.6-.9 1.1v10.3c0 .7.6 1.2 1.3 1.1 2.4-.4 4.6-.1 6.5 1V6.7zM12.9 6.7c1.9-1.1 4.3-1.4 6.9-.9.5.1.9.6.9 1.1v10.3c0 .7-.6 1.2-1.3 1.1-2.4-.4-4.6-.1-6.5 1V6.7z" fill="currentColor"/></svg></span>
+                  <span id="openingBadge" class="inline-badge badge-book"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.1 6.5C9.1 5.5 6.6 5.2 3.9 5.7c-.5.1-.9.6-.9 1.1v10.2c0 .7.6 1.2 1.3 1.1 2.5-.4 4.8-.1 6.8.9V6.5zM12.9 6.5c2-1 4.5-1.3 7.2-.8.5.1.9.6.9 1.1v10.2c0 .7-.6 1.2-1.3 1.1-2.5-.4-4.8-.1-6.8.9V6.5z" fill="currentColor"/></svg></span>
                   <strong id="openingHeadline">Выбери дебют или ловушку</strong>
                 </div>
                 <p id="openingCoachText" class="coach-text">

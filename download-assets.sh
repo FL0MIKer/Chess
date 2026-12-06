@@ -2,11 +2,16 @@
 set -e
 
 PIECE_SET="${1:-fresca}"
-mkdir -p pieces lib
+mkdir -p pieces sounds lib
 
 echo "Скачиваю 12 SVG-фигур ($PIECE_SET)..."
 for p in wP wN wB wR wQ wK bP bN bB bR bQ bK; do
   curl -fsSL "https://raw.githubusercontent.com/lichess-org/lila/master/public/piece/${PIECE_SET}/${p}.svg" -o "pieces/${p}.svg"
+done
+
+echo "Скачиваю деревянные звуки фигур (Lichess standard)..."
+for s in Move.mp3 Capture.mp3 GenericNotify.mp3 Confirmation.mp3 Error.mp3; do
+  curl -fsSL "https://raw.githubusercontent.com/lichess-org/lila/master/public/sound/standard/${s}" -o "sounds/${s}"
 done
 
 echo "Скачиваю chess.mjs..."

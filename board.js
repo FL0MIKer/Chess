@@ -49,6 +49,49 @@ function getCdnPieceUrl(setName, pieceCode) {
   return `https://raw.githubusercontent.com/lichess-org/lila/master/public/piece/${setName}/${pieceCode}.svg`;
 }
 
+
+const FIGURINE_SVGS = {
+  K: '<svg class="fig-icon fig-__COLOR__" viewBox="0 0 24 24" aria-hidden="true"><path class="fig-stroke-only" d="M12 2.4v4.4M9.8 4.4h4.4" stroke-linecap="round"/><path d="M6.4 20.6h11.2v-2.1l1.9-6.6c.4-1.5-.6-2.9-2.1-2.9-1.5 0-2.6.9-3.1 2.2-.5-1.4-1.2-2.4-2.3-2.4s-1.8 1-2.3 2.4C9.2 9.9 8.1 9 6.6 9c-1.5 0-2.5 1.4-2.1 2.9l1.9 6.6v2.1z" stroke-linejoin="round"/></svg>',
+  Q: '<svg class="fig-icon fig-__COLOR__" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.6 20.6h12.8v-2.2l2.1-9.6-4.1 3.7-2.2-6.8-2.2 5.4-2.2-5.4-2.2 6.8-4.1-3.7 2.1 9.6v2.2z" stroke-linejoin="round"/><circle cx="3.5" cy="7.5" r="1.3"/><circle cx="9.8" cy="4.8" r="1.3"/><circle cx="14.2" cy="4.8" r="1.3"/><circle cx="20.5" cy="7.5" r="1.3"/></svg>',
+  R: '<svg class="fig-icon fig-__COLOR__" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 20.6h13v-2.4l-1.5-1.3V9.6l1.5-1.5V4.4h-2.8v2.1h-2.3V4.4h-2.8v2.1H8.3V4.4H5.5v3.7L7 9.6v7.3l-1.5 1.3v2.4z" stroke-linejoin="round"/></svg>',
+  B: '<svg class="fig-icon fig-__COLOR__" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4.2" r="1.5"/><path d="M6 20.6h12v-2.1c-1.5-.6-2.5-1.3-3-2.3 1.5-1.5 2.2-3.3 2.2-5.2 0-2.6-2.1-4.8-5.2-5.7-3.1.9-5.2 3.1-5.2 5.7 0 1.9.7 3.7 2.2 5.2-.5 1-1.5 1.7-3 2.3v2.1z" stroke-linejoin="round"/></svg>',
+  N: '<svg class="fig-icon fig-__COLOR__" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 20.6h12v-2.3c-.2-3-1-5.4-1.8-7.6-.9-2.8-2.9-5-5.7-5.8L9.6 3.3 7.7 4.7 6.3 4.2l.2 2.2c-1.5 1.5-2.6 3.5-2.9 5.3l1.7 1.1c1.2-.6 2.5-1.1 3.7-1.3-.4 1.6-1.5 3.3-3 4.8v4.3z" stroke-linejoin="round"/></svg>',
+};
+
+export function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/**
+ * Figurine Notation helper: replaces piece letters (K, Q, R, B, N) in SAN
+ * with compact monochrome inline-SVG icons (Chess.com style).
+ */
+export function formatSanHtml(san, color = "w") {
+  if (!san) return "";
+  const side = color === "b" ? "b" : "w";
+  const renderIcon = (letter) => FIGURINE_SVGS[letter].replace("__COLOR__", side);
+
+  let prefix = "";
+  let rest = String(san);
+
+  if (/^[KQRBN]/.test(rest)) {
+    prefix = renderIcon(rest[0]);
+    rest = rest.slice(1);
+  }
+
+  const promoMatch = rest.match(/^(.*)=([QRBN])(.*)$/);
+  if (promoMatch) {
+    const [, before, promoPiece, after] = promoMatch;
+    return `<span class="san-fig">${prefix}${escapeHtml(before)}=${renderIcon(promoPiece)}${escapeHtml(after)}</span>`;
+  }
+
+  return `<span class="san-fig">${prefix}${escapeHtml(rest)}</span>`;
+}
+
 export function getBadgeMeta(type) {
   return BADGE_META[type] || BADGE_META.good;
 }

@@ -4,7 +4,7 @@
  */
 
 import { loadChessJs } from "./lib/chess-loader.js";
-import { ChessBoardUI, getBadgeMeta } from "./board.js";
+import { ChessBoardUI, getBadgeMeta, formatSanHtml, escapeHtml } from "./board.js";
 import { engine, cpToWinPercent, formatEval } from "./engine.js";
 import { buildOfflineCoachComment, askGeminiCoach } from "./coach.js";
 import { STARTER_OPENINGS, srsStore } from "./openings.js";
@@ -367,6 +367,116 @@ function updateEvalBar(cpWhite, mateWhite = null) {
   $("coachEvalPill").textContent = formatEval(cpWhite, mateWhite);
 }
 
+function getDisplayEngineLine(moveData) {
+  if (!moveData) return null;
+
+  const isErrorMove = ["inaccuracy", "mistake", "blunder", "miss"].includes(moveData.classification);
+  const hasPunish = Array.isArray(moveData.punishmentPv) && moveData.punishmentPv.length > 0;
+  const hasBest = state.currentPly > 0 && Array.isArray(moveData.bestPv) && moveData.bestPv.length > 0;
+  const hasPly0Pv = state.currentPly === 0 && Array.isArray(moveData.pv) && moveData.pv.length > 0;
+
+  if (isErrorMove && hasPunish) {
+    const startFen = moveData.fen;
+    const sanList = moveData.punishmentPvSan?.length
+      ? moveData.punishmentPvSan
+      : uciLineToSan(startFen, moveData.punishmentPv, 5);
+    return {
+      mode: "punish",
+      label: "Наказание",
+      evalText: formatEval(moveData.evalCp ?? 0, moveData.evalMate),
+      startFen,
+      startColor: moveData.color === "w" ? "b" : "w",
+      uciList: moveData.punishmentPv.slice(0, 5),
+      sanList: sanList.slice(0, 5),
+      arrowColor: "rgba(230, 86, 62, 0.85)",
+    };
+  }
+
+  if (hasBest) {
+    const startFen = state.positions[state.currentPly - 1]?.fen;
+    const sanList = moveData.bestPvSan?.length
+      ? moveData.bestPvSan
+      : uciLineToSan(startFen, moveData.bestPv, 5);
+    return {
+      mode: "best",
+      label: "Лучшее",
+      evalText: formatEval(moveData.evalBeforeCp ?? moveData.evalCp ?? 0, moveData.evalBeforeMate ?? moveData.evalMate),
+      startFen,
+      startColor: moveData.color || "w",
+      uciList: moveData.bestPv.slice(0, 5),
+      sanList: sanList.slice(0, 5),
+      arrowColor: "rgba(129, 182, 76, 0.9)",
+    };
+  }
+
+  if (hasPunish) {
+    const startFen = moveData.fen;
+    const sanList = moveData.punishmentPvSan?.length
+      ? moveData.punishmentPvSan
+      : uciLineToSan(startFen, moveData.punishmentPv, 5);
+    return {
+      mode: "best",
+      label: "Лучшее",
+      evalText: formatEval(moveData.evalCp ?? 0, moveData.evalMate),
+      startFen,
+      startColor: moveData.color === "w" ? "b" : "w",
+      uciList: moveData.punishmentPv.slice(0, 5),
+      sanList: sanList.slice(0, 5),
+      arrowColor: "rgba(129, 182, 76, 0.9)",
+    };
+  }
+
+  if (hasPly0Pv) {
+    const startFen = moveData.fen;
+    const sanList = moveData.pvSan?.length
+      ? moveData.pvSan
+      : uciLineToSan(startFen, moveData.pv, 5);
+    return {
+      mode: "best",
+      label: "Лучшее",
+      evalText: formatEval(moveData.evalCp ?? 0, moveData.evalMate),
+      startFen,
+      startColor: "w",
+      uciList: moveData.pv.slice(0, 5),
+      sanList: sanList.slice(0, 5),
+      arrowColor: "rgba(129, 182, 76, 0.9)",
+    };
+  }
+
+  return null;
+}
+
+function updateEngineLineBar(moveData) {
+  const bar = $("engineLineBar");
+  const tagEl = $("engineLineTag");
+  const evalEl = $("engineLineEval");
+  const movesEl = $("engineLineMoves");
+
+  const line = getDisplayEngineLine(moveData);
+  if (!line || !line.sanList.length) {
+    bar.disabled = true;
+    bar.classList.remove("is-punish");
+    tagEl.textContent = "Лучшее";
+    evalEl.textContent = state.report ? formatEval(moveData?.evalCp ?? 0, moveData?.evalMate) : "—";
+    movesEl.textContent = state.report ? "Конечная позиция" : "Открой «Отчёт» и нажми «Анализ»";
+    return;
+  }
+
+  bar.disabled = false;
+  bar.classList.toggle("is-punish", line.mode === "punish");
+  tagEl.textContent = line.label;
+  evalEl.textContent = line.evalText;
+
+  let side = line.startColor;
+  movesEl.innerHTML = line.sanList
+    .map((san) => {
+      const html = `<span class="pv-move">${formatSanHtml(san, side)}</span>`;
+      side = side === "w" ? "b" : "w";
+      return html;
+    })
+    .join(" ");
+}
+
 function updateCoachBubble(moveData) {
   const badgeEl = $("coachMoveBadge");
   const offline = buildOfflineCoachComment(moveData);
@@ -376,15 +486,16 @@ function updateCoachBubble(moveData) {
   badgeEl.className = `inline-badge ${meta.cls}`;
   badgeEl.innerHTML = meta.svg;
 
-  $("coachHeadline").textContent = offline.headline;
+  $("coachHeadline").innerHTML = offline.headlineHtml || escapeHtml(offline.headline);
   const coachTextEl = $("coachText");
   coachTextEl.textContent = moveData.aiExplanation || offline.text;
   coachTextEl.scrollTop = 0;
 
+  updateEngineLineBar(moveData);
+
   // Buttons stay fixed in bottom dock — toggle disabled state only (zero layout shift)
-  const hasPunish = Array.isArray(moveData.punishmentPv) && moveData.punishmentPv.length > 0;
-  const hasBest = Array.isArray(moveData.bestPv) && moveData.bestPv.length > 0;
-  $("btnShowLine").disabled = !(hasPunish || hasBest);
+  const line = getDisplayEngineLine(moveData);
+  $("btnShowLine").disabled = !line;
   $("btnAskAi").disabled = !moveData.classification;
 }
 
@@ -404,13 +515,11 @@ function renderMoveStrip() {
     const chip = document.createElement("button");
     chip.className = "move-chip";
     chip.dataset.ply = String(i);
-    chip.textContent = pos.san;
 
-    if (pos.classification && ["inaccuracy", "mistake", "blunder", "best", "book"].includes(pos.classification)) {
-      const dot = document.createElement("span");
-      dot.className = `move-dot badge-${pos.classification}`;
-      chip.prepend(dot);
-    }
+    const dotHtml = pos.classification && ["inaccuracy", "mistake", "blunder", "best", "book"].includes(pos.classification)
+      ? `<span class="move-dot badge-${pos.classification}"></span>`
+      : "";
+    chip.innerHTML = `${dotHtml}${formatSanHtml(pos.san, pos.color)}`;
 
     chip.addEventListener("click", () => goToPly(i, true));
     strip.appendChild(chip);
@@ -534,7 +643,11 @@ async function runFullGameAnalysis() {
     });
 
     report.moves.forEach((m, idx) => {
-      if (idx > 0) {
+      if (idx === 0) {
+        if (m.pv?.length) {
+          m.pvSan = uciLineToSan(m.fen, m.pv, 5);
+        }
+      } else {
         const prevFen = report.moves[idx - 1].fen;
         if (m.bestPv?.length) {
           m.bestPvSan = uciLineToSan(prevFen, m.bestPv, 5);
@@ -584,20 +697,15 @@ function stopLinePreview() {
 function playPunishmentLine() {
   stopLinePreview();
   const cur = state.positions[state.currentPly];
-  if (!cur) return;
+  const line = getDisplayEngineLine(cur);
+  if (!line || !line.uciList.length || !line.startFen) return;
 
-  const usePunish = Array.isArray(cur.punishmentPv) && cur.punishmentPv.length > 0;
-  const useBest = !usePunish && Array.isArray(cur.bestPv) && cur.bestPv.length > 0 && state.currentPly > 0;
-  if (!usePunish && !useBest) return;
-
-  const startFen = usePunish ? cur.fen : state.positions[state.currentPly - 1].fen;
-  const pv = (usePunish ? cur.punishmentPv : cur.bestPv).slice(0, 5);
-  const arrowColor = usePunish ? "rgba(230, 86, 62, 0.85)" : "rgba(129, 182, 76, 0.9)";
-
-  const temp = new state.Chess(startFen);
+  const pv = line.uciList;
+  const arrowColor = line.arrowColor;
+  const temp = new state.Chess(line.startFen);
   let step = 0;
 
-  showToast(usePunish ? "Показываю вариант наказания..." : "Показываю лучший вариант...");
+  showToast(line.mode === "punish" ? "Показываю вариант наказания..." : "Показываю лучший вариант...");
   state.linePreviewTimer = setInterval(() => {
     if (step >= pv.length) {
       stopLinePreview();
@@ -630,6 +738,7 @@ function bindReviewControls() {
   });
   $("btnRunAnalysis").addEventListener("click", () => runFullGameAnalysis());
   $("btnShowLine").addEventListener("click", () => playPunishmentLine());
+  $("engineLineBar").addEventListener("click", () => playPunishmentLine());
 
   $("btnAskAi").addEventListener("click", async () => {
     const cur = state.positions[state.currentPly];
@@ -954,7 +1063,7 @@ function handleOpeningMoveAttempt(from, to) {
       const okMeta = getBadgeMeta("best");
       $("openingBadge").className = `inline-badge ${okMeta.cls}`;
       $("openingBadge").innerHTML = okMeta.svg;
-      $("openingHeadline").textContent = `Верно! (${mv.san})`;
+      $("openingHeadline").innerHTML = `Верно! (${formatSanHtml(mv.san, mv.color)})`;
       $("openingCoachText").textContent = card.note || "Карточка перенесена на следующий интервал повторения.";
       $("openingCoachText").scrollTop = 0;
     } else {
@@ -964,7 +1073,7 @@ function handleOpeningMoveAttempt(from, to) {
       const wrongMeta = getBadgeMeta("mistake");
       $("openingBadge").className = `inline-badge ${wrongMeta.cls}`;
       $("openingBadge").innerHTML = wrongMeta.svg;
-      $("openingHeadline").textContent = `Не совсем (${mv.san})`;
+      $("openingHeadline").innerHTML = `Не совсем (${formatSanHtml(mv.san, mv.color)})`;
       $("openingCoachText").textContent = `Нужно играть ${card.expectedSan}. Посмотри на зелёную стрелку и попробуй снова.`;
       $("openingCoachText").scrollTop = 0;
     }
@@ -985,7 +1094,7 @@ function handleOpeningMoveAttempt(from, to) {
     sound.playSuccess();
     state.openingStep++;
     renderOpeningPosition(false);
-    $("openingHeadline").textContent = `Точно! ${mv.san}`;
+    $("openingHeadline").innerHTML = `Точно! ${formatSanHtml(mv.san, mv.color)}`;
     $("openingCoachText").textContent = expected.note;
     $("openingCoachText").scrollTop = 0;
 
@@ -1016,7 +1125,7 @@ function handleOpeningMoveAttempt(from, to) {
     const errMeta = getBadgeMeta("mistake");
     $("openingBadge").className = `inline-badge ${errMeta.cls}`;
     $("openingBadge").innerHTML = errMeta.svg;
-    $("openingHeadline").textContent = `Ошибка: ${mv.san}`;
+    $("openingHeadline").innerHTML = `Ошибка: ${formatSanHtml(mv.san, mv.color)}`;
     $("openingCoachText").textContent = `В этой позиции лучше ${expected.san}. Позиция добавлена в «Повтор ошибок».`;
     $("openingCoachText").scrollTop = 0;
   }
