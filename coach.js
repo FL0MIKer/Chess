@@ -55,6 +55,24 @@ export function buildOfflineCoachComment(moveData) {
   const sanHtml = formatSanHtml(moveData.san, moveData.color);
 
   switch (moveData.classification) {
+    case "brilliant":
+      return {
+        headline: `${label} (${moveData.san}!!)` ,
+        headlineHtml: `${escapeHtml(label)} (${sanHtml}!!)` ,
+        text: `Блестящая жертва ${moveData.san}! Материал отдан ради решающей атаки или тактического перевеса (${evText}).`,
+      };
+    case "great":
+      return {
+        headline: `${label} (${moveData.san}!)`,
+        headlineHtml: `${escapeHtml(label)} (${sanHtml}!)`,
+        text: `Единственный сильный ход ${moveData.san} в критический момент — остальные продолжения заметно хуже (${evText}).`,
+      };
+    case "miss":
+      return {
+        headline: `${label} (${moveData.san})`,
+        headlineHtml: `${escapeHtml(label)} (${sanHtml})`,
+        text: `Упущен сильный шанс (оценка откатилась к ${evText}).${bestHint ? ` Выигрывало или давало большой перевес ${bestHint}.` : ""}`,
+      };
     case "book":
       return {
         headline: `${label} (${moveData.san})`,
@@ -118,7 +136,7 @@ export async function askGeminiCoach(moveData, settings) {
     throw new Error("Добавь API-ключ Gemini во вкладке «Настройки».");
   }
 
-  const models = (settings.geminiModels || "gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.0-flash")
+  const models = (settings.geminiModels || "gemini-4-hydrogen, gemini-3.8-flash, gemini-3.7-flash, gemini-3.5-flash-lite")
     .split(",")
     .map((m) => m.trim())
     .filter(Boolean);

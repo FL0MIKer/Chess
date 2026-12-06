@@ -1,7 +1,13 @@
 /**
  * engine.js — Single-threaded Stockfish.js Web Worker wrapper (GitHub Pages compatible, no COOP/COEP)
- * - Chess.com-calibrated Win% curve, move classification, volatility-weighted accuracy & game rating
+ * - MultiPV 2 analysis with deterministic resetForNewGame() (ucinewgame + Clear Hash + isready)
+ * - Chess.com-calibrated Win% curve, 10 move categories (incl. brilliant, great, miss)
+ * - Volatility-weighted accuracy & error-rate calibrated estimated game rating
  */
+
+const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
+const RANKS = ["8", "7", "6", "5", "4", "3", "2", "1"];
 
 export function cpToWinPercent(cp, mate = null) {
   if (mate !== null && mate !== undefined) {
@@ -18,13 +24,109 @@ export function winDropToAccuracy(winLoss) {
   return Math.max(0, Math.min(100, raw));
 }
 
-export function classifyMove({ winLoss, winBefore = 50, isBest, isBook }) {
+function parseFenMap(fen) {
+  const map = new Map();
+  const rows = (fen || "").split(" ")[0].split("/");
+  for (let r = 0; r < 8; r++) {
+    let f = 0;
+    for (const ch of rows[r] || "") {
+      if (ch >= "1" && ch <= "8") {
+        f += Number(ch);
+      } else {
+        const color = ch === ch.toUpperCase() ? "w" : "b";
+        const type = ch.toLowerCase();
+        map.set(FILES[f] + RANKS[r], { color, type, val: PIECE_VALUES[type] || 0 });
+        f++;
+      }
+    }
+  }
+  return map;
+}
+
+function materialDiff(boardMap, color) {
+  let diff = 0;
+  for (const p of boardMap.values()) {
+    diff += p.color === color ? p.val : -p.val;
+  }
+  return diff;
+}
+
+function applyUciOnMap(boardMap, uci) {
+  if (!uci || uci.length < 4) return null;
+  const from = uci.slice(0, 2);
+  const to = uci.slice(2, 4);
+  const promo = uci[4] ? uci[4].toLowerCase() : null;
+  const moving = boardMap.get(from);
+  if (!moving) return null;
+  const captured = boardMap.get(to) || null;
+  boardMap.delete(from);
+  const nextType = promo && PIECE_VALUES[promo] ? promo : moving.type;
+  boardMap.set(to, { color: moving.color, type: nextType, val: PIECE_VALUES[nextType] || 0 });
+  return { moving, captured, from, to };
+}
+
+/**
+ * Detect whether the played move sacrifices material (either immediately or on the opponent's best reply PV)
+ */
+function detectMaterialSacrifice({ prevFen, curFen, mover, moveTo, replyPv }) {
+  if (!prevFen || !curFen) return false;
+  const beforeMap = parseFenMap(prevFen);
+  const afterMap = parseFenMap(curFen);
+  const matBefore = materialDiff(beforeMap, mover);
+  const matAfter = materialDiff(afterMap, mover);
+
+  // Immediate material drop (rare, e.g. underpromotion)
+  if (matAfter <= matBefore - 2) return true;
+
+  if (!Array.isArray(replyPv) || !replyPv.length) return false;
+
+  const simMap = new Map(afterMap);
+  const reply1 = applyUciOnMap(simMap, replyPv[0]);
+  if (!reply1) return false;
+
+  const matAfterReply1 = materialDiff(simMap, mover);
+  const reply2 = replyPv[1] ? applyUciOnMap(simMap, replyPv[1]) : null;
+  const matAfterReply2 = materialDiff(simMap, mover);
+
+  // Opponent's best reply captures material and mover does not immediately win it back
+  if (matAfterReply1 <= matBefore - 2 && matAfterReply2 <= matBefore - 2) {
+    return true;
+  }
+
+  // Mover placed a minor/major piece (val >= 3) en prise and opponent's best reply takes it with net loss
+  if (reply1.captured && reply1.captured.color === mover && reply1.captured.val >= 3) {
+    if (reply1.to === moveTo && matAfterReply2 < matBefore) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function classifyMove({ winLoss, winBefore = 50, winAfter = 50, pvGap = 0, isSacrifice = false, isBest, isBook }) {
   if (isBook) return "book";
+
+  // Brilliant (!!): best or nearly best, non-trivial position, still good after, and sacrifices material
+  if (winLoss <= 1.5 && winBefore <= 85 && winAfter >= 45 && isSacrifice) {
+    return "brilliant";
+  }
+
+  // Great (!): matches best move when the gap to the 2nd-best move (MultiPV 2) is >= 15% Win%
+  if ((isBest || winLoss <= 0.5) && pvGap >= 15.0) {
+    return "great";
+  }
+
   if (isBest || winLoss <= 0.6) return "best";
   if (winLoss <= 2.5) return "excellent";
   if (winLoss <= 6.0) return "good";
   if (winLoss <= 12.0) return "inaccuracy";
-  // В уже безнадёжной позиции (<12% шансов) не лепим лишние зевки
+
+  // Miss (✕): had a strong chance (>=65%), lost >=18% Win%, yet position isn't lost (>=35%)
+  if (winBefore >= 65 && winLoss >= 18.0 && winAfter >= 35) {
+    return "miss";
+  }
+
+  // In an already hopeless position (<12% chances), avoid stacking extra blunders
   if (winLoss <= 25.0 || winBefore < 12) return "mistake";
   return "blunder";
 }
@@ -66,7 +168,7 @@ export function computeGameAccuracy(moveEntries) {
   return Number(Math.max(0, Math.min(100, combined)).toFixed(1));
 }
 
-export function estimateGameRating({ accuracy, myElo = null, oppElo = null, mistakes = 0, blunders = 0, totalMoves = 1 }) {
+export function estimateGameRating({ accuracy, myElo = null, oppElo = null, mistakes = 0, misses = 0, blunders = 0, totalMoves = 1 }) {
   const validMy = Number.isFinite(myElo) && myElo > 100 ? myElo : null;
   const validOpp = Number.isFinite(oppElo) && oppElo > 100 ? oppElo : null;
 
@@ -79,8 +181,7 @@ export function estimateGameRating({ accuracy, myElo = null, oppElo = null, mist
     baseElo = validOpp;
   }
 
-  const moves = Math.max(8, totalMoves);
-  const errorRate = (mistakes + blunders * 1.8) / moves;
+  const errorRate = (mistakes + misses * 1.2 + blunders * 1.8) / Math.max(8, totalMoves);
   const perfDelta = Math.max(-500, Math.min(850, (accuracy - 63) * 23));
   const errorPenalty = Math.min(550, errorRate * 1350);
 
@@ -106,7 +207,7 @@ export class StockfishEngine {
     this.mode = "uninitialized";
     this._currentResolve = null;
     this._readyResolve = null;
-    this._latestInfo = null;
+    this._pvMap = { 1: null, 2: null };
   }
 
   async init() {
@@ -147,6 +248,7 @@ export class StockfishEngine {
       worker.onmessage = (e) => {
         const line = typeof e.data === "string" ? e.data : String(e.data || "");
         if (line.includes("uciok")) {
+          worker.postMessage("setoption name MultiPV value 2");
           worker.postMessage("isready");
         } else if (line.includes("readyok")) {
           clearTimeout(timeout);
@@ -178,33 +280,68 @@ export class StockfishEngine {
 
     if (line.startsWith("info ") && line.includes(" score ")) {
       const depthMatch = line.match(/\bdepth (\d+)/);
+      const multipvMatch = line.match(/\bmultipv (\d+)/);
       const cpMatch = line.match(/\bscore cp (-?\d+)/);
       const mateMatch = line.match(/\bscore mate (-?\d+)/);
       const pvMatch = line.match(/\bpv (.+)$/);
+      const isBound = /\b(upperbound|lowerbound)\b/.test(line);
 
-      this._latestInfo = {
-        depth: depthMatch ? Number(depthMatch[1]) : 0,
-        cp: cpMatch ? Number(cpMatch[1]) : null,
-        mate: mateMatch ? Number(mateMatch[1]) : null,
-        pv: pvMatch ? pvMatch[1].trim().split(/\s+/) : [],
-      };
+      const pvIdx = multipvMatch ? Number(multipvMatch[1]) : 1;
+      if (pvIdx === 1 || pvIdx === 2) {
+        const depth = depthMatch ? Number(depthMatch[1]) : 0;
+        const prev = this._pvMap[pvIdx];
+        // Keep highest-depth exact score; allow bound only if no exact score at same depth
+        if (!prev || depth > prev.depth || (depth === prev.depth && (!isBound || prev.isBound))) {
+          this._pvMap[pvIdx] = {
+            depth,
+            isBound,
+            cp: cpMatch ? Number(cpMatch[1]) : null,
+            mate: mateMatch ? Number(mateMatch[1]) : null,
+            pv: pvMatch ? pvMatch[1].trim().split(/\s+/) : [],
+          };
+        }
+      }
     }
 
     if (line.startsWith("bestmove ") && this._currentResolve) {
       const rawBest = line.split(/\s+/)[1] || null;
       const isNone = !rawBest || rawBest === "(none)" || rawBest === "0000";
       const bestUci = isNone ? null : rawBest;
+      const pv1 = this._pvMap[1];
+      const pv2 = this._pvMap[2];
+
       const result = {
         bestUci,
         isNone,
-        cp: this._latestInfo?.cp ?? null,
-        mate: this._latestInfo?.mate ?? null,
-        pv: this._latestInfo?.pv ?? (bestUci ? [bestUci] : []),
+        cp: pv1?.cp ?? null,
+        mate: pv1?.mate ?? null,
+        pv: pv1?.pv ?? (bestUci ? [bestUci] : []),
+        pv2: pv2 ? { cp: pv2.cp, mate: pv2.mate, pv: pv2.pv } : null,
       };
       const resolve = this._currentResolve;
       this._currentResolve = null;
       resolve(result);
     }
+  }
+
+  _normalizeScore(cp, mate, turn) {
+    const sign = turn === "w" ? 1 : -1;
+    let cpWhite = 0;
+    let mateWhite = null;
+
+    if (mate !== null && mate !== undefined) {
+      if (mate === 0) {
+        cpWhite = turn === "b" ? 1500 : -1500;
+        mateWhite = 0;
+      } else {
+        mateWhite = mate * sign;
+        cpWhite = mateWhite > 0 ? 1500 : -1500;
+      }
+    } else if (cp !== null && cp !== undefined) {
+      cpWhite = cp * sign;
+    }
+
+    return { cpWhite, mateWhite };
   }
 
   async evaluateFen(fen, depth = 12, meta = {}) {
@@ -219,6 +356,7 @@ export class StockfishEngine {
         mateWhite: 0,
         bestUci: null,
         pv: [],
+        pv2: null,
         source: this.mode === "local-worker" ? "stockfish" : "heuristic-stub",
       };
     }
@@ -229,33 +367,22 @@ export class StockfishEngine {
         mateWhite: null,
         bestUci: null,
         pv: [],
+        pv2: null,
         source: this.mode === "local-worker" ? "stockfish" : "heuristic-stub",
       };
     }
 
     if (this.mode === "local-worker" && this.worker) {
       const raw = await new Promise((resolve) => {
-        this._latestInfo = null;
+        this._pvMap = { 1: null, 2: null };
         this._currentResolve = resolve;
         this.worker.postMessage(`position fen ${fen}`);
         this.worker.postMessage(`go depth ${depth}`);
       });
 
-      const sign = turn === "w" ? 1 : -1;
-      let cpWhite = 0;
-      let mateWhite = null;
+      let { cpWhite, mateWhite } = this._normalizeScore(raw.cp, raw.mate, turn);
 
-      if (raw.mate !== null) {
-        if (raw.mate === 0) {
-          cpWhite = turn === "b" ? 1500 : -1500;
-          mateWhite = 0;
-        } else {
-          mateWhite = raw.mate * sign;
-          cpWhite = mateWhite > 0 ? 1500 : -1500;
-        }
-      } else if (raw.cp !== null) {
-        cpWhite = raw.cp * sign;
-      } else if (raw.isNone) {
+      if (raw.cp === null && raw.mate === null && raw.isNone) {
         if (meta.inCheck || isCheckmate) {
           cpWhite = turn === "b" ? 1500 : -1500;
           mateWhite = 0;
@@ -265,11 +392,22 @@ export class StockfishEngine {
         }
       }
 
+      let pv2Norm = null;
+      if (raw.pv2 && (raw.pv2.cp !== null || raw.pv2.mate !== null)) {
+        const s2 = this._normalizeScore(raw.pv2.cp, raw.pv2.mate, turn);
+        pv2Norm = {
+          cpWhite: s2.cpWhite,
+          mateWhite: s2.mateWhite,
+          pv: raw.pv2.pv || [],
+        };
+      }
+
       return {
         cpWhite,
         mateWhite,
         bestUci: raw.bestUci,
         pv: raw.pv,
+        pv2: pv2Norm,
         source: "stockfish",
       };
     }
@@ -292,6 +430,7 @@ export class StockfishEngine {
       mateWhite: null,
       bestUci: null,
       pv: [],
+      pv2: null,
       source: "heuristic-stub",
     };
   }
@@ -312,6 +451,7 @@ export class StockfishEngine {
       this._readyResolve = done;
       this.worker.postMessage("ucinewgame");
       this.worker.postMessage("setoption name Clear Hash");
+      this.worker.postMessage("setoption name MultiPV value 2");
       this.worker.postMessage("isready");
     });
   }
@@ -337,10 +477,19 @@ export class StockfishEngine {
     const blackEntries = [];
     const whiteAllEntries = [];
     const blackAllEntries = [];
-    const summary = {
-      w: { best: 0, excellent: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
-      b: { best: 0, excellent: 0, good: 0, book: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
-    };
+    const makeCounts = () => ({
+      brilliant: 0,
+      great: 0,
+      best: 0,
+      excellent: 0,
+      good: 0,
+      book: 0,
+      inaccuracy: 0,
+      mistake: 0,
+      miss: 0,
+      blunder: 0,
+    });
+    const summary = { w: makeCounts(), b: makeCounts() };
 
     const analyzedMoves = positions.map((pos, idx) => {
       const cur = evals[idx];
@@ -356,6 +505,7 @@ export class StockfishEngine {
       }
 
       const prev = evals[idx - 1];
+      const prevPos = positions[idx - 1];
       const mover = pos.color;
 
       const winBeforeWhite = cpToWinPercent(prev.cpWhite, prev.mateWhite);
@@ -365,12 +515,40 @@ export class StockfishEngine {
       const winAfter = mover === "w" ? winAfterWhite : 100 - winAfterWhite;
       const winLoss = Math.max(0, winBefore - winAfter);
 
+      // MultiPV 2 gap (between 1st best move and 2nd best move on the position BEFORE this move)
+      let pvGap = 0;
+      if (prev.pv2) {
+        const winPv2White = cpToWinPercent(prev.pv2.cpWhite, prev.pv2.mateWhite);
+        const winPv2 = mover === "w" ? winPv2White : 100 - winPv2White;
+        pvGap = Math.max(0, winBefore - winPv2);
+      }
+
       const isBook = idx <= 4 && winLoss <= 3.0;
       const isBest = Boolean(
         (prev.bestUci && prev.bestUci === pos.uci) ||
         (cur.mateWhite === 0 && ((mover === "w" && cur.cpWhite > 0) || (mover === "b" && cur.cpWhite < 0)))
       );
-      const classification = classifyMove({ winLoss, winBefore, isBest, isBook });
+
+      const isSacrifice = !isBook && winLoss <= 1.5 && winBefore <= 85 && winAfter >= 45
+        ? detectMaterialSacrifice({
+            prevFen: prevPos.fen,
+            curFen: pos.fen,
+            mover,
+            moveTo: pos.to,
+            replyPv: cur.pv,
+          })
+        : false;
+
+      const classification = classifyMove({
+        winLoss,
+        winBefore,
+        winAfter,
+        pvGap,
+        isSacrifice,
+        isBest,
+        isBook,
+      });
+
       const moveAcc = winDropToAccuracy(winLoss);
       const entry = { acc: moveAcc, winBefore, winLoss, classification };
 
@@ -395,6 +573,7 @@ export class StockfishEngine {
         bestUci: prev.bestUci,
         punishmentPv: cur.pv,
         bestPv: prev.pv,
+        pvGap: Number(pvGap.toFixed(1)),
         winDrop: Number(winLoss.toFixed(1)),
         moveAcc: Number(moveAcc.toFixed(1)),
         classification,
@@ -412,6 +591,7 @@ export class StockfishEngine {
       myElo: parsedWhiteElo,
       oppElo: parsedBlackElo,
       mistakes: summary.w.mistake,
+      misses: summary.w.miss,
       blunders: summary.w.blunder,
       totalMoves: whiteAllEntries.length,
     });
@@ -421,6 +601,7 @@ export class StockfishEngine {
       myElo: parsedBlackElo,
       oppElo: parsedWhiteElo,
       mistakes: summary.b.mistake,
+      misses: summary.b.miss,
       blunders: summary.b.blunder,
       totalMoves: blackAllEntries.length,
     });

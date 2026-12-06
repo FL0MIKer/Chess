@@ -25,7 +25,7 @@ const DEFAULT_SETTINGS = {
   soundEnabled: true,
   engineDepth: 12,
   geminiKeys: "",
-  geminiModels: "gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.0-flash",
+  geminiModels: "gemini-4-hydrogen, gemini-3.8-flash, gemini-3.7-flash, gemini-3.5-flash-lite",
   geminiBaseUrl: "",
 };
 
@@ -91,6 +91,9 @@ async function bootstrap() {
 function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+    if (saved.geminiModels === "gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.0-flash") {
+      saved.geminiModels = DEFAULT_SETTINGS.geminiModels;
+    }
     state.settings = { ...DEFAULT_SETTINGS, ...saved };
   } catch {
     state.settings = { ...DEFAULT_SETTINGS };
@@ -519,7 +522,7 @@ function renderMoveStrip() {
     chip.className = "move-chip";
     chip.dataset.ply = String(i);
 
-    const dotHtml = pos.classification && ["inaccuracy", "mistake", "blunder", "best", "book"].includes(pos.classification)
+    const dotHtml = pos.classification && ["brilliant", "great", "best", "book", "inaccuracy", "mistake", "miss", "blunder"].includes(pos.classification)
       ? `<span class="move-dot badge-${pos.classification}"></span>`
       : "";
     chip.innerHTML = `${dotHtml}${formatSanHtml(pos.san, pos.color)}`;
@@ -573,10 +576,17 @@ function renderEvalChart() {
 
   const curPt = pts[state.currentPly] || pts[0];
 
+  const chartDotColors = {
+    brilliant: "#1BADA6",
+    great: "#5C8BB0",
+    mistake: "#E6912C",
+    miss: "#FF7769",
+    blunder: "#CA3431",
+  };
   const dotsMarkup = pts
-    .filter((p) => p.cls === "blunder" || p.cls === "mistake")
+    .filter((p) => chartDotColors[p.cls])
     .map((p) => {
-      const fill = p.cls === "blunder" ? "#CA3431" : "#E6912C";
+      const fill = chartDotColors[p.cls];
       return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="${fill}" stroke="#fff" stroke-width="1.2" />`;
     })
     .join("");
@@ -601,12 +611,15 @@ function renderEvalChart() {
 
 function renderBreakdownTable(summary) {
   const rows = [
+    { key: "brilliant",  label: "Блестящий ход" },
+    { key: "great",      label: "Замечательный" },
     { key: "best",       label: "Лучший" },
     { key: "excellent",  label: "Отлично" },
     { key: "good",       label: "Хорошо" },
     { key: "book",       label: "Теория" },
     { key: "inaccuracy", label: "Неточность" },
     { key: "mistake",    label: "Ошибка" },
+    { key: "miss",       label: "Упущенная возможность" },
     { key: "blunder",    label: "Зевок" },
   ];
 

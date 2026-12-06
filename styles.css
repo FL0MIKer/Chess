@@ -51,7 +51,7 @@
   --c-book: #A88865;
   --c-inaccuracy: #EAB927;
   --c-mistake: #E6912C;
-  --c-miss: #F46B5C;
+  --c-miss: #FF7769;
   --c-blunder: #CA3431;
 
   --radius-sm: 8px;
@@ -60,7 +60,7 @@
 
   --topbar-height: 0px;
   --nav-height: 56px;
-  --coach-height: 106px;
+  --coach-height: 110px;
   --strip-height: 36px;
   --engine-line-height: 28px;
   --eval-bar-height: 18px;
