@@ -32,13 +32,9 @@
         <div class="workspace-grid">
           <!-- Subscreen 1 (Mobile: "Доска" locked 100dvh) / Left Column (PC) -->
           <div class="board-column">
-            <!-- Horizontal Move Strip at top of board column (Chess.com style) -->
+            <!-- Horizontal Move Strip at top of board column (moves only + Отчёт) -->
             <div class="move-strip-wrap">
-              <button id="btnFirst" class="strip-arrow strip-edge" title="В начало (Home)" aria-label="В начало">|&lt;</button>
-              <button id="btnStripPrev" class="strip-arrow" title="Назад (←)" aria-label="Предыдущий ход">‹</button>
               <div id="moveStrip" class="move-strip" role="list"></div>
-              <button id="btnStripNext" class="strip-arrow" title="Вперёд (→)" aria-label="Следующий ход">›</button>
-              <button id="btnLast" class="strip-arrow strip-edge" title="В конец (End)" aria-label="В конец">&gt;|</button>
               <button id="btnOpenReport" class="strip-action-btn btn-mobile-only" title="Открыть отчёт">Отчёт</button>
             </div>
 
@@ -86,7 +82,7 @@
               <div id="reviewBoard" class="chess-board" aria-label="Шахматная доска"></div>
             </div>
 
-            <!-- Fixed Bottom Action Dock (Chess.com style: Объяснить / Вариант / Поворот + Далее) -->
+            <!-- Fixed Bottom Action Dock (Объяснить / Вариант / Поворот + < > Далее) -->
             <div class="controls-bar action-dock">
               <div class="dock-actions">
                 <button id="btnAskAi" class="dock-btn" title="Объяснить ход с ИИ" disabled>
@@ -108,9 +104,21 @@
                   <span>Поворот</span>
                 </button>
               </div>
-              <button id="btnNextPrimary" class="btn-primary-3d btn-next-main">
-                Далее
-              </button>
+              <div class="dock-nav-group">
+                <button id="btnStepPrev" class="dock-btn dock-step-btn" title="Предыдущий ход (←)" aria-label="На 1 полуход назад">
+                  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="15 18 9 12 15 6"/>
+                  </svg>
+                </button>
+                <button id="btnStepNext" class="dock-btn dock-step-btn" title="Следующий ход (→)" aria-label="На 1 полуход вперёд">
+                  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </button>
+                <button id="btnNextPrimary" class="btn-primary-3d btn-next-main" title="Следующий ключевой момент">
+                  Далее
+                </button>
+              </div>
             </div>
           </div>
 
@@ -224,7 +232,7 @@
               <div id="openingBoard" class="chess-board" aria-label="Доска тренажёра дебютов"></div>
             </div>
 
-            <!-- Fixed Bottom Opening Dock -->
+            <!-- Fixed Bottom Opening Dock (Подсказка / Сначала / Поворот + < > Далее) -->
             <div class="controls-bar action-dock">
               <div class="dock-actions">
                 <button id="btnOpeningHint" class="dock-btn" title="Показать подсказку" disabled>
@@ -239,12 +247,6 @@
                   </svg>
                   <span>Сначала</span>
                 </button>
-                <button id="btnOpPrev" class="dock-btn" title="Предыдущий ход">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="15 18 9 12 15 6"/>
-                  </svg>
-                  <span>Назад</span>
-                </button>
                 <button id="btnOpFlip" class="dock-btn" title="Перевернуть доску">
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/>
@@ -252,9 +254,21 @@
                   <span>Поворот</span>
                 </button>
               </div>
-              <button id="btnOpNext" class="btn-primary-3d btn-next-main">
-                Далее
-              </button>
+              <div class="dock-nav-group">
+                <button id="btnOpPrev" class="dock-btn dock-step-btn" title="Предыдущий шаг" aria-label="На 1 полуход назад">
+                  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="15 18 9 12 15 6"/>
+                  </svg>
+                </button>
+                <button id="btnOpStepNext" class="dock-btn dock-step-btn" title="Следующий шаг" aria-label="На 1 полуход вперёд">
+                  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </button>
+                <button id="btnOpNext" class="btn-primary-3d btn-next-main">
+                  Далее
+                </button>
+              </div>
             </div>
           </div>
 

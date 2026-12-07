@@ -6,11 +6,11 @@
 export const STARTER_OPENINGS = [
   {
     "id": "italian-giuoco-piano",
-    "name": "Итальянская партия (тихая игра)",
+    "name": "Итальянская партия",
     "color": "w",
     "category": "База",
     "categoryKey": "basic",
-    "description": "Надёжное развитие, крепкий центр d3+c3 и перевод коня по маршруту Nbd2-f1-g3 на атаку короля.",
+    "description": "Тихая игра, крепкий центр и атака на короля",
     "steps": [
       {
         "san": "e4",
@@ -100,11 +100,11 @@ export const STARTER_OPENINGS = [
   },
   {
     "id": "fried-liver-attack",
-    "name": "Атака жареной печени (Fried Liver)",
+    "name": "Атака жареной печени",
     "color": "w",
     "category": "Ловушка",
     "categoryKey": "trap",
-    "description": "Разгромная жертва коня Nxf7! в защите двух коней с выманиванием чёрного короля в центр доски.",
+    "description": "Жертва коня на f7 с атакой на короля",
     "steps": [
       {
         "san": "e4",
@@ -202,7 +202,7 @@ export const STARTER_OPENINGS = [
     "color": "w",
     "category": "База",
     "categoryKey": "basic",
-    "description": "Ранний прорыв d4 сразу вскрывает центр, давая белым свободу фигур и простую активную игру.",
+    "description": "Быстрое вскрытие центра ходом d4",
     "steps": [
       {
         "san": "e4",
@@ -288,7 +288,7 @@ export const STARTER_OPENINGS = [
     "color": "w",
     "category": "База",
     "categoryKey": "basic",
-    "description": "Сверхнадёжная пешечная пирамида d4-e3-c3, форпост Ne5 и стремительная атака на королевском фланге.",
+    "description": "Надёжная пирамида и атака на фланге",
     "steps": [
       {
         "san": "d4",
@@ -374,7 +374,7 @@ export const STARTER_OPENINGS = [
     "color": "w",
     "category": "База",
     "categoryKey": "basic",
-    "description": "Классика шахматной стратегии: давление на центр d5, гармоничное развитие и контроль вертикали c.",
+    "description": "Давление на центр и контроль линии c",
     "steps": [
       {
         "san": "d4",
@@ -468,7 +468,7 @@ export const STARTER_OPENINGS = [
     "color": "w",
     "category": "Ловушка",
     "categoryKey": "trap",
-    "description": "Острый дебют 2.Nc3 + 3.f4: огромный перевес в центре и смертельные ловушки против неосторожных чёрных.",
+    "description": "Острый прорыв f4 и ловушки в центре",
     "steps": [
       {
         "san": "e4",
@@ -552,11 +552,11 @@ export const STARTER_OPENINGS = [
   },
   {
     "id": "ruy-lopez",
-    "name": "Испанская партия (Руй Лопес)",
+    "name": "Испанская партия",
     "color": "w",
     "category": "Средний",
     "categoryKey": "intermediate",
-    "description": "Глубокое стратегическое давление на центр чёрных, манёвр c3-d4 и борьба за долгосрочную инициативу.",
+    "description": "Долгое давление на центр и инициатива",
     "steps": [
       {
         "san": "e4",
@@ -650,7 +650,7 @@ export const STARTER_OPENINGS = [
     "color": "w",
     "category": "Ловушка",
     "categoryKey": "trap",
-    "description": "Романтическая жертва пешки на 2-м ходу ради мощнейшего центра d4+e4, открытой линии f и ураганной атаки.",
+    "description": "Жертва пешки f4 ради ураганной атаки",
     "steps": [
       {
         "san": "e4",
@@ -739,7 +739,7 @@ export const STARTER_OPENINGS = [
     "color": "w",
     "category": "Средний",
     "categoryKey": "intermediate",
-    "description": "Гармоничное классическое развитие всех коней с переходом в Испанский вариант и мощным центром.",
+    "description": "Классическое развитие и мощный центр",
     "steps": [
       {
         "san": "e4",
@@ -821,11 +821,11 @@ export const STARTER_OPENINGS = [
   },
   {
     "id": "anti-scholars-mate",
-    "name": "Наказание за «Детский мат»",
+    "name": "Против «Детского мата»",
     "color": "b",
     "category": "Ловушка",
     "categoryKey": "trap",
-    "description": "Хладнокровная защита против 2.Qh5 с отбором темпов у раннего ферзя и перехватом инициативы.",
+    "description": "Отбиваем 2.Qh5 и перехватываем атаку",
     "steps": [
       {
         "san": "e4",
@@ -926,7 +926,7 @@ export const STARTER_OPENINGS = [
     "color": "b",
     "category": "Ловушка",
     "categoryKey": "trap",
-    "description": "Безумный встречный удар 4...Bc5! в защите двух коней: игнорируем f7 и громим белого короля.",
+    "description": "Встречная жертва слона на f2 с атакой",
     "steps": [
       {
         "san": "e4",
@@ -1021,7 +1021,7 @@ export const STARTER_OPENINGS = [
     "color": "b",
     "category": "Ловушка",
     "categoryKey": "trap",
-    "description": "Коварный гамбит в Русской партии с молниеносным развитием и знаменитой жертвой ферзя на мат.",
+    "description": "Коварная ловушка с жертвой ферзя на мат",
     "steps": [
       {
         "san": "e4",
@@ -1099,7 +1099,7 @@ export const STARTER_OPENINGS = [
     "color": "b",
     "category": "Средний",
     "categoryKey": "intermediate",
-    "description": "Боевая асимметричная защита на 1.e4: размен фланговой пешки на центральную и контригра по линии c.",
+    "description": "Боевая контригра против 1.e4 по линии c",
     "steps": [
       {
         "san": "e4",
@@ -1197,7 +1197,7 @@ export const STARTER_OPENINGS = [
     "color": "b",
     "category": "Средний",
     "categoryKey": "intermediate",
-    "description": "Надёжная пешечная крепость и планомерный подрыв белого центра d4 ходами c5, Nc6, Qb6 и Nf5.",
+    "description": "Крепкая структура и подрыв центра c5",
     "steps": [
       {
         "san": "e4",
@@ -1287,7 +1287,7 @@ export const STARTER_OPENINGS = [
     "color": "b",
     "category": "База",
     "categoryKey": "basic",
-    "description": "Сверхпрочная структура без слабостей и свободный выход белопольного слона до хода e6.",
+    "description": "Прочная оборона без слабостей и прорыв c5",
     "steps": [
       {
         "san": "e4",
@@ -1377,7 +1377,7 @@ export const STARTER_OPENINGS = [
     "color": "b",
     "category": "База",
     "categoryKey": "basic",
-    "description": "Прямой удар 1...d5 на первом ходу: упрощаем центр, выводим слона на f5 и строим надёжную крепость.",
+    "description": "Удар 1...d5 и быстрое развитие фигур",
     "steps": [
       {
         "san": "e4",
@@ -1467,7 +1467,7 @@ export const STARTER_OPENINGS = [
     "color": "b",
     "category": "Средний",
     "categoryKey": "intermediate",
-    "description": "Гипермодернистский дебют против 1.d4: уступаем центр, чтобы затем взорвать его и заматовать короля ходом f5!",
+    "description": "Отдаём центр ради атаки на короля f5",
     "steps": [
       {
         "san": "d4",
@@ -1553,11 +1553,11 @@ export const STARTER_OPENINGS = [
   },
   {
     "id": "philidor-defense",
-    "name": "Защита Филидора (без ловушек)",
+    "name": "Защита Филидора",
     "color": "b",
     "category": "База",
     "categoryKey": "basic",
-    "description": "Прочная система против 1.e4 без попадания в мат Легаля: своевременный размен exd4 и крепкая позиция.",
+    "description": "Надёжная игра на 1.e4 без попадания в ловушки",
     "steps": [
       {
         "san": "e4",

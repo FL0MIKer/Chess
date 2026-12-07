@@ -10,7 +10,7 @@ import { buildOfflineCoachComment, askGeminiCoach, clearCoachModelCache } from "
 import { STARTER_OPENINGS, srsStore } from "./openings.js";
 import { sound } from "./sound.js";
 
-const APP_VERSION = "v23";
+const APP_VERSION = "v24";
 const SETTINGS_KEY = "chesslab_settings_v1";
 const DEMO_PGN = `[Event "Demo Game"]
 [White "Player_W"]
@@ -427,15 +427,36 @@ function cancelAiRequest() {
   if (lbl) lbl.textContent = "Объяснить";
 }
 
+const KEY_MOMENT_TYPES = new Set(["brilliant", "great", "blunder", "miss", "mistake"]);
+
+function isCurrentGameAnalyzed() {
+  return Boolean(state.report) || state.positions.some((p) => Boolean(p.classification));
+}
+
+function findNextKeyMomentPly() {
+  const maxPly = Math.max(0, state.positions.length - 1);
+  if (state.currentPly >= maxPly) return maxPly;
+  if (!isCurrentGameAnalyzed()) {
+    return Math.min(maxPly, state.currentPly + 1);
+  }
+  for (let i = state.currentPly + 1; i <= maxPly; i++) {
+    if (KEY_MOMENT_TYPES.has(state.positions[i]?.classification)) {
+      return i;
+    }
+  }
+  return maxPly;
+}
+
 function updateReviewNavButtons() {
   const maxPly = Math.max(0, state.positions.length - 1);
   const atStart = state.currentPly <= 0;
   const atEnd = state.currentPly >= maxPly;
-  $("btnFirst").disabled = atStart;
-  $("btnStripPrev").disabled = atStart;
-  $("btnStripNext").disabled = atEnd;
-  $("btnLast").disabled = atEnd;
+  $("btnStepPrev").disabled = atStart;
+  $("btnStepNext").disabled = atEnd;
   $("btnNextPrimary").disabled = atEnd;
+  $("btnNextPrimary").title = isCurrentGameAnalyzed()
+    ? "К следующему ключевому моменту (!!, !, ??, ✕, ?)"
+    : "Следующий ход";
 }
 
 function goToPly(ply, playAudio = true, { force = false } = {}) {
@@ -939,11 +960,9 @@ function playPunishmentLine() {
 }
 
 function bindReviewControls() {
-  $("btnFirst").addEventListener("click", () => goToPly(0, false));
-  $("btnStripPrev").addEventListener("click", () => goToPly(state.currentPly - 1, true));
-  $("btnStripNext").addEventListener("click", () => goToPly(state.currentPly + 1, true));
-  $("btnNextPrimary").addEventListener("click", () => goToPly(state.currentPly + 1, true));
-  $("btnLast").addEventListener("click", () => goToPly(state.positions.length - 1, false));
+  $("btnStepPrev").addEventListener("click", () => goToPly(state.currentPly - 1, true));
+  $("btnStepNext").addEventListener("click", () => goToPly(state.currentPly + 1, true));
+  $("btnNextPrimary").addEventListener("click", () => goToPly(findNextKeyMomentPly(), true));
   $("btnFlip").addEventListener("click", () => {
     state.reviewBoard.flip();
     syncEvalBarOrientation();
@@ -1184,7 +1203,13 @@ function bindOpeningsControls() {
   $("btnOpPrev").addEventListener("click", () => {
     if (state.openingMode === "study" && state.openingStep > 0) {
       state.openingStep--;
-      renderOpeningPosition();
+      renderOpeningPosition(true);
+    }
+  });
+  $("btnOpStepNext").addEventListener("click", () => {
+    if (state.openingMode === "study" && state.openingStep < state.activeOpening.steps.length) {
+      state.openingStep++;
+      renderOpeningPosition(true);
     }
   });
   $("btnOpNext").addEventListener("click", () => {
@@ -1350,9 +1375,11 @@ function renderOpeningPosition(playAudio = false) {
     coachTextEl.textContent = state.openingStep === 0 ? op.description : op.steps[state.openingStep - 1].note;
     $("btnOpeningHint").disabled = true;
     $("btnOpPrev").disabled = state.openingStep === 0;
+    $("btnOpStepNext").disabled = state.openingStep >= op.steps.length;
     $("btnOpNext").disabled = false;
   } else if (state.openingMode === "drill") {
     $("btnOpPrev").disabled = true;
+    $("btnOpStepNext").disabled = true;
     $("btnOpNext").disabled = true;
     if (state.openingStep >= op.steps.length) {
       const bestMeta = getBadgeMeta("best");
@@ -1499,6 +1526,7 @@ function startNextSrsCard() {
   const due = srsStore.getDueCards();
   updateSrsCounter();
   $("btnOpPrev").disabled = true;
+  $("btnOpStepNext").disabled = true;
 
   if (!due.length) {
     state.activeSrsCard = null;

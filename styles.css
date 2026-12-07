@@ -941,7 +941,7 @@ button, input, select, textarea {
   overflow-y: hidden;
   scroll-behavior: smooth;
   scrollbar-width: none;
-  padding: 0 6px;
+  padding: 0 8px;
 }
 
 .move-strip::-webkit-scrollbar {
@@ -2433,4 +2433,113 @@ button, input, select, textarea {
   text-align: center;
   font-size: 13px;
   color: var(--text-muted);
+}
+
+
+/* ==========================================================================
+   Bottom Action Dock v24: Compact < > Step Arrows + Reduced "Далее"
+   ========================================================================== */
+
+.controls-bar.action-dock {
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dock-nav-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.dock-btn.dock-step-btn {
+  min-width: 40px;
+  width: 40px;
+  padding: 0;
+  gap: 0;
+  flex-shrink: 0;
+}
+
+.dock-nav-group .btn-next-main {
+  flex: 0 0 auto;
+  min-width: 96px;
+  padding: 0 16px;
+  font-size: 15px;
+}
+
+@media (max-width: 859px) {
+  .controls-bar.action-dock {
+    gap: 5px;
+  }
+
+  .dock-actions {
+    gap: 4px;
+  }
+
+  .dock-btn {
+    min-width: 46px;
+    padding: 3px 4px;
+    font-size: 9px;
+    gap: 2px;
+  }
+
+  .dock-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .dock-nav-group {
+    flex: 1;
+    gap: 4px;
+    justify-content: flex-end;
+  }
+
+  .dock-btn.dock-step-btn {
+    min-width: 34px;
+    width: 34px;
+    padding: 0;
+  }
+
+  .dock-btn.dock-step-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .dock-nav-group .btn-next-main {
+    flex: 1;
+    min-width: 66px;
+    max-width: 108px;
+    padding: 0 8px;
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 359px) {
+  .controls-bar.action-dock {
+    gap: 3px;
+  }
+
+  .dock-actions,
+  .dock-nav-group {
+    gap: 3px;
+  }
+
+  .dock-btn {
+    min-width: 42px;
+    padding: 2px 3px;
+    font-size: 8.5px;
+  }
+
+  .dock-btn.dock-step-btn {
+    min-width: 30px;
+    width: 30px;
+  }
+
+  .dock-nav-group .btn-next-main {
+    min-width: 56px;
+    padding: 0 6px;
+    font-size: 13px;
+  }
 }
