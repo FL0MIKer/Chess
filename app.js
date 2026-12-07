@@ -10,7 +10,7 @@ import { buildOfflineCoachComment, askGeminiCoach, clearCoachModelCache, stripMa
 import { STARTER_OPENINGS, srsStore } from "./openings.js";
 import { sound } from "./sound.js";
 
-const APP_VERSION = "v27";
+const APP_VERSION = "v28";
 const SETTINGS_KEY = "chesslab_settings_v1";
 const LAST_GAME_CACHE_KEY = "chesslab_last_game_v1";
 

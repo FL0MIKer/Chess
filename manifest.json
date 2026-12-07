@@ -1,15 +1,15 @@
 {
-  "name": "ChessLab — Разбор партий и дебюты",
+  "name": "ChessLab",
   "short_name": "ChessLab",
   "description": "Личный PWA-аналог Game Review со Stockfish.js и тренажёром дебютов",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#F3F2EE",
-  "theme_color": "#81B64C",
+  "background_color": "#302E2B",
+  "theme_color": "#302E2B",
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%2381B64C'/%3E%3Cpath d='M168 384h176v-36H168v36zm26-56h124l-16-86 34-42-26-48-50 24-50-24-26 48 34 42-16 86z' fill='%23ffffff'/%3E%3C/svg%3E",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%2381B64C'/%3E%3Cpath d='M168 384h176v-36H168v36zm26-56h124l-16-86 34-42-26-48-50 24-50-24-26 48 34 42-16 86z' fill='%23262421'/%3E%3C/svg%3E",
       "sizes": "512x512",
       "type": "image/svg+xml",
       "purpose": "any maskable"
