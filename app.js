@@ -10,14 +10,9 @@ import { buildOfflineCoachComment, askGeminiCoach, clearCoachModelCache, stripMa
 import { STARTER_OPENINGS, srsStore } from "./openings.js";
 import { sound } from "./sound.js";
 
-const APP_VERSION = "v25";
+const APP_VERSION = "v26";
 const SETTINGS_KEY = "chesslab_settings_v1";
-const DEMO_PGN = `[Event "Demo Game"]
-[White "Player_W"]
-[Black "Player_B"]
-[Result "1-0"]
-
-1. e4 e5 2. Nf3 Nc6 3. Bc4 d6 4. Nc3 Bg4 5. h3 Bh5 6. Nxe5 Bxd1 7. Bxf7+ Ke7 8. Nd5# 1-0`;
+const LAST_GAME_CACHE_KEY = "chesslab_last_game_v1";
 
 const DEFAULT_SETTINGS = {
   chessUsername: "",
@@ -45,10 +40,16 @@ const state = {
   positions: [],
   currentPly: 0,
   report: null,
+  currentPgn: "",
+  currentGameId: null,
+  analysisRunning: false,
+  pendingAnalysis: false,
   linePreviewTimer: null,
   aiAbortController: null,
   aiRequestPending: false,
-  meta: { white: "Белые", black: "Чёрные", event: "Демо-партия" },
+  openMoreMenuId: null,
+  moreMenuCloseTimer: null,
+  meta: { white: "Белые", black: "Чёрные", event: "" },
 
   // Openings state
   openingBoard: null,
@@ -81,15 +82,16 @@ async function bootstrap() {
   bindImportModal();
   bindOpeningsControls();
   bindSettingsControls();
+  bindMoreMenus();
   bindKeyboardShortcuts();
   setupBackNavigation();
 
-  loadPgnIntoReview(DEMO_PGN, { white: "Player_W", black: "Player_B", event: "Демо: Мат Легаля" });
   renderOpeningsList();
   selectOpening(STARTER_OPENINGS[0]);
   updateSrsCounter();
   updateSubscreenUi();
   refreshModuleStatus();
+  initReviewStartup();
 
   if ("serviceWorker" in navigator) {
     let reloadedForSw = false;
@@ -209,6 +211,7 @@ function clearTabTransitions() {
 }
 
 function switchTab(tab) {
+  closeAllMoreMenus();
   if (state.activeTab === tab || !(tab in TAB_ORDER)) return;
 
   const prevTab = state.activeTab;
@@ -251,6 +254,14 @@ function pushHistoryGuard() {
 
 function handleBackNavigation({ fromPopState = false } = {}) {
   const isMobile = window.innerWidth < 860;
+
+  // 0. Close open ⋮ popover menu first
+  if (state.openMoreMenuId) {
+    closeAllMoreMenus();
+    state.lastBackExitAt = 0;
+    if (fromPopState) pushHistoryGuard();
+    return true;
+  }
 
   // 1. Close open modal or mobile slide-in subscreen ("Импорт", "Отчёт", "Дебюты — Список")
   if (isImportModalOpen()) {
@@ -327,7 +338,231 @@ function bindNavigation() {
    Review Tab: PGN Parsing, Navigation, Analysis & Chart
    ========================================================================== */
 
-function loadPgnIntoReview(pgnText, fallbackMeta = {}) {
+function computeGameFingerprint(pgnText, explicitId = null) {
+  if (explicitId) return String(explicitId);
+  const norm = String(pgnText || "").replace(/\s+/g, " ").trim();
+  let hash = 2166136261;
+  for (let i = 0; i < norm.length; i++) {
+    hash ^= norm.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `pgn:${(hash >>> 0).toString(36)}:${norm.length}`;
+}
+
+function loadCachedLastGame() {
+  try {
+    const raw = localStorage.getItem(LAST_GAME_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.pgn) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedLastGame() {
+  if (!state.currentPgn || !state.currentGameId) return;
+  try {
+    const payload = {
+      gameId: state.currentGameId,
+      username: (state.settings.chessUsername || "").trim().toLowerCase(),
+      pgn: state.currentPgn,
+      meta: state.meta,
+      report: state.report || null,
+      savedAt: Date.now(),
+    };
+    localStorage.setItem(LAST_GAME_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function setGameLoadingIndicator(visible, text = "Загружаю последнюю партию...") {
+  const el = $("gameLoadingBanner");
+  if (!el) return;
+  if (visible) {
+    $("gameLoadingText").textContent = text;
+    el.hidden = false;
+  } else {
+    el.hidden = true;
+  }
+}
+
+function triggerBoardRevealAnimation() {
+  const targets = [$("reviewBoardStage"), document.querySelector(".report-card")];
+  targets.forEach((el) => {
+    if (!el) return;
+    el.classList.remove("game-loaded-reveal");
+    void el.offsetWidth;
+    el.classList.add("game-loaded-reveal");
+  });
+}
+
+function renderEmptyReviewState() {
+  stopLinePreview();
+  cancelAiRequest();
+  state.positions = [];
+  state.report = null;
+  state.currentPly = 0;
+  state.currentPgn = "";
+  state.currentGameId = null;
+  state.meta = { white: "Белые", black: "Чёрные", event: "" };
+
+  const startFen = new state.Chess().fen();
+  state.reviewBoard.setOrientation("w");
+  syncEvalBarOrientation();
+  state.reviewBoard.setPosition({ fen: startFen, animate: false });
+
+  $("reviewEmptyState").hidden = false;
+  $("moveStrip").innerHTML = "";
+  $("gameMatchTitle").textContent = "Нет загруженной партии";
+  $("gameMetaText").textContent = "Укажи ник Chess.com или импортируй PGN";
+  $("whitePlayerName").textContent = "Белые";
+  $("blackPlayerName").textContent = "Чёрные";
+  $("whiteAccuracy").textContent = "—";
+  $("blackAccuracy").textContent = "—";
+  $("whiteEstRating").textContent = "—";
+  $("blackEstRating").textContent = "—";
+  $("coachHeadline").textContent = "Добро пожаловать в ChessLab";
+  setCoachBubbleText($("coachText"), "Укажи свой никнейм Chess.com — приложение само загрузит последнюю партию и проведёт разбор.");
+  $("coachEvalPill").textContent = "0.00";
+  updateEvalBar(0, null);
+  updateEngineLineBar(null);
+  renderBreakdownTable(null);
+  renderEvalChart();
+  updateReviewNavButtons();
+  $("btnAskAi").disabled = true;
+  $("btnShowLine").disabled = true;
+}
+
+async function fetchLatestChessComGame(username) {
+  const cleanUser = encodeURIComponent(username.toLowerCase());
+  const archRes = await fetch(`https://api.chess.com/pub/player/${cleanUser}/games/archives`);
+  if (!archRes.ok) throw new Error("Игрок не найден на Chess.com");
+  const archData = await archRes.json();
+  const archives = archData.archives || [];
+  if (!archives.length) throw new Error("У игрока пока нет партий");
+
+  // Search from newest archive backwards until we find a standard chess game with PGN
+  for (let i = archives.length - 1; i >= Math.max(0, archives.length - 3); i--) {
+    const gamesRes = await fetch(archives[i]);
+    if (!gamesRes.ok) continue;
+    const gamesData = await gamesRes.json();
+    const games = (gamesData.games || []).filter((g) => g.rules === "chess" && g.pgn);
+    if (games.length) {
+      return games[games.length - 1];
+    }
+  }
+  throw new Error("Стандартных партий пока не найдено");
+}
+
+function buildChessComFallbackMeta(g) {
+  const pgnRes = g.white?.result === "win" ? "1-0" : g.black?.result === "win" ? "0-1" : "1/2-1/2";
+  return {
+    white: g.white?.username,
+    black: g.black?.username,
+    whiteElo: g.white?.rating,
+    blackElo: g.black?.rating,
+    result: pgnRes,
+    event: `Chess.com ${g.time_class || ""}`.trim(),
+  };
+}
+
+async function initReviewStartup() {
+  const username = (state.settings.chessUsername || "").trim();
+  const cached = loadCachedLastGame();
+
+  // Case 1: Username is NOT set
+  if (!username) {
+    if (cached && cached.pgn) {
+      loadPgnIntoReview(cached.pgn, cached.meta || {}, {
+        gameId: cached.gameId,
+        cachedReport: cached.report,
+        autoAnalyze: !cached.report,
+        animateReveal: false,
+      });
+    } else {
+      renderEmptyReviewState();
+    }
+    return;
+  }
+
+  const nickLower = username.toLowerCase();
+  const hasMatchingCache = Boolean(cached && cached.pgn && cached.username === nickLower);
+
+  // Immediately show cached game for instant offline-ready UI
+  if (hasMatchingCache) {
+    loadPgnIntoReview(cached.pgn, cached.meta || {}, {
+      gameId: cached.gameId,
+      cachedReport: cached.report,
+      autoAnalyze: false,
+      animateReveal: false,
+    });
+  } else {
+    renderEmptyReviewState();
+  }
+
+  // Sync latest game from Chess.com
+  setGameLoadingIndicator(true, "Загружаю последнюю партию...");
+  try {
+    const latestGame = await fetchLatestChessComGame(username);
+    const latestId = computeGameFingerprint(latestGame.pgn, latestGame.url || latestGame.uuid);
+
+    if (hasMatchingCache && cached.gameId === latestId) {
+      // Same latest game — if already analyzed, keep it instantly; otherwise start auto-analysis
+      if (!cached.report) {
+        runFullGameAnalysis();
+      }
+      return;
+    }
+
+    // New game arrived!
+    const loaded = loadPgnIntoReview(latestGame.pgn, buildChessComFallbackMeta(latestGame), {
+      gameId: latestId,
+      autoAnalyze: true,
+      animateReveal: true,
+    });
+    if (loaded) {
+      showToast("Загружена последняя партия с Chess.com");
+    }
+  } catch (err) {
+    if (hasMatchingCache) {
+      // Offline or API issue — fall back smoothly to cached game
+      if (!cached.report) {
+        runFullGameAnalysis();
+      }
+    } else {
+      renderEmptyReviewState();
+      showToast(err?.message || "Не удалось загрузить партию с Chess.com");
+    }
+  } finally {
+    setGameLoadingIndicator(false);
+  }
+}
+
+function applyAnalysisReportToUi(report) {
+  state.positions = report.moves;
+  state.report = report;
+
+  $("whiteAccuracy").textContent = report.whiteAccuracy.toFixed(1).replace(".", ",");
+  $("blackAccuracy").textContent = report.blackAccuracy.toFixed(1).replace(".", ",");
+  $("whiteEstRating").textContent = String(report.whiteEstRating);
+  $("blackEstRating").textContent = String(report.blackEstRating);
+
+  renderMoveStrip();
+  renderBreakdownTable(report.summary);
+  goToPly(state.currentPly, false, { force: true });
+}
+
+function loadPgnIntoReview(pgnText, fallbackMeta = {}, options = {}) {
+  const {
+    gameId = null,
+    cachedReport = null,
+    autoAnalyze = true,
+    animateReveal = true,
+  } = options;
+
   stopLinePreview();
   const chess = new state.Chess();
   try {
@@ -394,6 +629,10 @@ function loadPgnIntoReview(pgnText, fallbackMeta = {}) {
   state.positions = positions;
   state.report = null;
   state.currentPly = 0;
+  state.currentPgn = String(pgnText).trim();
+  state.currentGameId = computeGameFingerprint(state.currentPgn, gameId);
+
+  $("reviewEmptyState").hidden = true;
 
   const myNick = (state.settings.chessUsername || "").toLowerCase();
   const orientation = myNick && state.meta.black.toLowerCase() === myNick ? "b" : "w";
@@ -410,10 +649,30 @@ function loadPgnIntoReview(pgnText, fallbackMeta = {}) {
   $("blackEstRating").textContent = "—";
 
   cancelAiRequest();
-  renderMoveStrip();
-  renderBreakdownTable(null);
-  renderEvalChart();
-  goToPly(0, false, { force: true });
+
+  const validCachedReport = cachedReport &&
+    Array.isArray(cachedReport.moves) &&
+    cachedReport.moves.length === positions.length;
+
+  if (validCachedReport) {
+    applyAnalysisReportToUi(cachedReport);
+  } else {
+    renderMoveStrip();
+    renderBreakdownTable(null);
+    renderEvalChart();
+    goToPly(0, false, { force: true });
+  }
+
+  saveCachedLastGame();
+
+  if (animateReveal) {
+    triggerBoardRevealAnimation();
+  }
+
+  if (autoAnalyze && !validCachedReport && positions.length >= 2) {
+    runFullGameAnalysis();
+  }
+
   return true;
 }
 
@@ -448,15 +707,23 @@ function findNextKeyMomentPly() {
 }
 
 function updateReviewNavButtons() {
+  const hasGame = state.positions.length > 1;
   const maxPly = Math.max(0, state.positions.length - 1);
-  const atStart = state.currentPly <= 0;
-  const atEnd = state.currentPly >= maxPly;
+  const atStart = !hasGame || state.currentPly <= 0;
+  const atEnd = !hasGame || state.currentPly >= maxPly;
   $("btnStepPrev").disabled = atStart;
   $("btnStepNext").disabled = atEnd;
   $("btnNextPrimary").disabled = atEnd;
   $("btnNextPrimary").title = isCurrentGameAnalyzed()
     ? "К следующему ключевому моменту (!!, !, ??, ✕, ?)"
     : "Следующий ход";
+
+  const reanItem = $("menuRevReanalyze");
+  const firstItem = $("menuRevFirst");
+  const copyItem = $("menuRevCopyPgn");
+  if (reanItem) reanItem.disabled = !hasGame || state.analysisRunning;
+  if (firstItem) firstItem.disabled = atStart;
+  if (copyItem) copyItem.disabled = !state.currentPgn;
 }
 
 function goToPly(ply, playAudio = true, { force = false } = {}) {
@@ -859,25 +1126,48 @@ function renderBreakdownTable(summary) {
     .join("");
 }
 
-async function runFullGameAnalysis() {
+async function runFullGameAnalysis({ silentStart = false } = {}) {
   if (state.positions.length < 2) return;
+  if (state.analysisRunning) {
+    state.pendingAnalysis = true;
+    return;
+  }
+
+  const targetGameId = state.currentGameId;
+  const targetPositions = state.positions.map((p) => ({ ...p }));
+  const targetMeta = { ...state.meta };
+
   const banner = $("analysisBanner");
-  const btn = $("btnRunAnalysis");
+  const reportProg = $("reportAnalysisProgress");
+  state.analysisRunning = true;
+  state.pendingAnalysis = false;
   banner.hidden = false;
-  btn.disabled = true;
+  if (reportProg) reportProg.hidden = false;
+  $("analysisPercent").textContent = "0%";
+  $("analysisProgressBar").style.width = "0%";
+  $("analysisStatusText").textContent = "Анализ Stockfish...";
+  if ($("reportAnalysisText")) $("reportAnalysisText").textContent = "Анализ: 0%";
+  if ($("reportAnalysisBar")) $("reportAnalysisBar").style.width = "0%";
+  updateReviewNavButtons();
 
   try {
-    const report = await engine.analyzeGame(state.positions, {
+    const report = await engine.analyzeGame(targetPositions, {
       depth: Number(state.settings.engineDepth) || 12,
-      whiteElo: state.meta.whiteElo,
-      blackElo: state.meta.blackElo,
-      result: state.meta.result,
+      whiteElo: targetMeta.whiteElo,
+      blackElo: targetMeta.blackElo,
+      result: targetMeta.result,
       onProgress: (pct, cur, total) => {
+        if (state.currentGameId !== targetGameId) return;
         $("analysisPercent").textContent = `${pct}%`;
         $("analysisProgressBar").style.width = `${pct}%`;
         $("analysisStatusText").textContent = `Анализ хода ${cur} из ${total}...`;
+        if ($("reportAnalysisText")) $("reportAnalysisText").textContent = `Анализ: ${pct}%`;
+        if ($("reportAnalysisBar")) $("reportAnalysisBar").style.width = `${pct}%`;
       },
     });
+
+    // Discard stale results if another game was loaded while Stockfish was running
+    if (state.currentGameId !== targetGameId) return;
 
     report.moves.forEach((m, idx) => {
       if (idx === 0) {
@@ -901,26 +1191,28 @@ async function runFullGameAnalysis() {
       }
     });
 
-    state.positions = report.moves;
-    state.report = report;
+    applyAnalysisReportToUi(report);
+    saveCachedLastGame();
 
-    $("whiteAccuracy").textContent = report.whiteAccuracy.toFixed(1).replace(".", ",");
-    $("blackAccuracy").textContent = report.blackAccuracy.toFixed(1).replace(".", ",");
-    $("whiteEstRating").textContent = String(report.whiteEstRating);
-    $("blackEstRating").textContent = String(report.blackEstRating);
-
-    renderMoveStrip();
-    renderBreakdownTable(report.summary);
-    goToPly(state.currentPly, false, { force: true });
-
-    if (report.engineMode === "fallback-heuristic") {
-      showToast("Демо-анализ завершён (добавь Stockfish в lib/)");
-    } else {
-      showToast("Отчёт Stockfish готов!");
+    if (!silentStart) {
+      if (report.engineMode === "fallback-heuristic") {
+        showToast("Демо-анализ завершён (добавь Stockfish в lib/)");
+      } else {
+        showToast("Анализ партии готов!");
+      }
     }
   } finally {
+    state.analysisRunning = false;
     banner.hidden = true;
-    btn.disabled = false;
+    if (reportProg) reportProg.hidden = true;
+    updateReviewNavButtons();
+
+    if (state.pendingAnalysis) {
+      state.pendingAnalysis = false;
+      if (state.positions.length >= 2 && !state.report) {
+        setTimeout(() => runFullGameAnalysis(), 50);
+      }
+    }
   }
 }
 
@@ -963,15 +1255,139 @@ function playPunishmentLine() {
   }, 750);
 }
 
+async function copyCurrentPgn() {
+  if (!state.currentPgn) {
+    showToast("Нет загруженной партии");
+    return;
+  }
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(state.currentPgn);
+      showToast("PGN скопирован!");
+      return;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = state.currentPgn;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    showToast("PGN скопирован!");
+  } catch {
+    showToast("Не удалось скопировать PGN");
+  }
+}
+
+function closeAllMoreMenus() {
+  const menus = [
+    { menu: $("reviewMoreMenu"), btn: $("btnReviewMore") },
+    { menu: $("openingMoreMenu"), btn: $("btnOpeningMore") },
+  ];
+  state.openMoreMenuId = null;
+  if (state.moreMenuCloseTimer) {
+    clearTimeout(state.moreMenuCloseTimer);
+    state.moreMenuCloseTimer = null;
+  }
+  menus.forEach(({ menu, btn }) => {
+    if (btn) btn.setAttribute("aria-expanded", "false");
+    if (!menu || menu.hidden) return;
+    menu.classList.remove("is-open");
+  });
+  state.moreMenuCloseTimer = setTimeout(() => {
+    state.moreMenuCloseTimer = null;
+    menus.forEach(({ menu }) => {
+      if (menu && !menu.classList.contains("is-open")) {
+        menu.hidden = true;
+      }
+    });
+  }, 180);
+}
+
+function toggleMoreMenu(menuId, btnId) {
+  const menu = $(menuId);
+  const btn = $(btnId);
+  if (!menu || !btn) return;
+
+  const isAlreadyOpen = state.openMoreMenuId === menuId && !menu.hidden && menu.classList.contains("is-open");
+  closeAllMoreMenus();
+  if (isAlreadyOpen) return;
+
+  if (state.moreMenuCloseTimer) {
+    clearTimeout(state.moreMenuCloseTimer);
+    state.moreMenuCloseTimer = null;
+  }
+  state.openMoreMenuId = menuId;
+  btn.setAttribute("aria-expanded", "true");
+  menu.hidden = false;
+  void menu.offsetWidth;
+  menu.classList.add("is-open");
+}
+
+function bindMoreMenus() {
+  $("btnReviewMore").addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleMoreMenu("reviewMoreMenu", "btnReviewMore");
+  });
+  $("btnOpeningMore").addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleMoreMenu("openingMoreMenu", "btnOpeningMore");
+  });
+
+  // Review ⋮ actions
+  $("menuRevFlip").addEventListener("click", () => {
+    closeAllMoreMenus();
+    state.reviewBoard.flip();
+    syncEvalBarOrientation();
+  });
+  $("menuRevImport").addEventListener("click", () => {
+    closeAllMoreMenus();
+    openImportModal();
+  });
+  $("menuRevReanalyze").addEventListener("click", () => {
+    closeAllMoreMenus();
+    if (state.positions.length < 2) return;
+    state.report = null;
+    runFullGameAnalysis();
+  });
+  $("menuRevFirst").addEventListener("click", () => {
+    closeAllMoreMenus();
+    goToPly(0, false);
+  });
+  $("menuRevCopyPgn").addEventListener("click", () => {
+    closeAllMoreMenus();
+    copyCurrentPgn();
+  });
+
+  // Openings ⋮ actions
+  $("menuOpFlip").addEventListener("click", () => {
+    closeAllMoreMenus();
+    state.openingBoard.flip();
+  });
+  $("menuOpReset").addEventListener("click", () => {
+    closeAllMoreMenus();
+    if (state.openingMode === "srs") startNextSrsCard();
+    else selectOpening(state.activeOpening);
+  });
+
+  // Close popover when clicking anywhere outside
+  document.addEventListener("click", (e) => {
+    if (!state.openMoreMenuId) return;
+    if (e.target.closest(".more-menu-wrap")) return;
+    closeAllMoreMenus();
+  });
+}
+
 function bindReviewControls() {
   $("btnStepPrev").addEventListener("click", () => goToPly(state.currentPly - 1, true));
   $("btnStepNext").addEventListener("click", () => goToPly(state.currentPly + 1, true));
   $("btnNextPrimary").addEventListener("click", () => goToPly(findNextKeyMomentPly(), true));
-  $("btnFlip").addEventListener("click", () => {
-    state.reviewBoard.flip();
-    syncEvalBarOrientation();
-  });
-  $("btnRunAnalysis").addEventListener("click", () => runFullGameAnalysis());
+  $("btnEmptyImport").addEventListener("click", openImportModal);
   $("btnShowLine").addEventListener("click", () => playPunishmentLine());
   $("engineLineBar").addEventListener("click", () => playPunishmentLine());
 
@@ -1091,11 +1507,11 @@ function bindImportModal() {
   $("btnLoadPgn").addEventListener("click", () => {
     const pgn = $("pgnPasteInput").value.trim();
     if (!pgn) return showToast("Вставь PGN");
-    if (loadPgnIntoReview(pgn)) {
+    if (loadPgnIntoReview(pgn, {}, { autoAnalyze: true, animateReveal: true })) {
       closeImportModal();
       switchTab("review");
-      setReviewSubscreen("report");
-      showToast("Партия загружена — нажми «Анализ»");
+      setReviewSubscreen("board");
+      showToast("Партия загружена — запускаю анализ...");
     }
   });
 }
@@ -1144,19 +1560,19 @@ async function fetchChessComGames(username) {
       `;
       row.addEventListener("click", () => {
         if (!g.pgn) return showToast("У этой партии нет PGN");
-        const pgnRes = g.white?.result === "win" ? "1-0" : g.black?.result === "win" ? "0-1" : "1/2-1/2";
-        loadPgnIntoReview(g.pgn, {
-          white: g.white?.username,
-          black: g.black?.username,
-          whiteElo: g.white?.rating,
-          blackElo: g.black?.rating,
-          result: pgnRes,
-          event: `Chess.com ${g.time_class || ""}`,
+        const gameId = computeGameFingerprint(g.pgn, g.url || g.uuid);
+        const cached = loadCachedLastGame();
+        const matchingReport = cached && cached.gameId === gameId ? cached.report : null;
+        loadPgnIntoReview(g.pgn, buildChessComFallbackMeta(g), {
+          gameId,
+          cachedReport: matchingReport,
+          autoAnalyze: !matchingReport,
+          animateReveal: true,
         });
         closeImportModal();
         switchTab("review");
-        setReviewSubscreen("report");
-        showToast("Партия импортирована! Нажми «Анализ»");
+        setReviewSubscreen("board");
+        showToast(matchingReport ? "Загружен готовый разбор" : "Партия импортирована — запускаю анализ...");
       });
       listEl.appendChild(row);
     });
@@ -1198,19 +1614,9 @@ function bindOpeningsControls() {
     });
   });
 
-  $("btnOpReset").addEventListener("click", () => {
-    if (state.openingMode === "srs") startNextSrsCard();
-    else selectOpening(state.activeOpening);
-  });
   $("btnOpPrev").addEventListener("click", () => {
     if (state.openingMode === "study" && state.openingStep > 0) {
       state.openingStep--;
-      renderOpeningPosition(true);
-    }
-  });
-  $("btnOpStepNext").addEventListener("click", () => {
-    if (state.openingMode === "study" && state.openingStep < state.activeOpening.steps.length) {
-      state.openingStep++;
       renderOpeningPosition(true);
     }
   });
@@ -1226,7 +1632,6 @@ function bindOpeningsControls() {
       startNextSrsCard();
     }
   });
-  $("btnOpFlip").addEventListener("click", () => state.openingBoard.flip());
   $("btnOpeningHint").addEventListener("click", () => showOpeningHint());
 }
 
@@ -1377,11 +1782,9 @@ function renderOpeningPosition(playAudio = false) {
     coachTextEl.textContent = state.openingStep === 0 ? op.description : op.steps[state.openingStep - 1].note;
     $("btnOpeningHint").disabled = true;
     $("btnOpPrev").disabled = state.openingStep === 0;
-    $("btnOpStepNext").disabled = state.openingStep >= op.steps.length;
     $("btnOpNext").disabled = false;
   } else if (state.openingMode === "drill") {
     $("btnOpPrev").disabled = true;
-    $("btnOpStepNext").disabled = true;
     $("btnOpNext").disabled = true;
     if (state.openingStep >= op.steps.length) {
       const bestMeta = getBadgeMeta("best");
@@ -1528,7 +1931,6 @@ function startNextSrsCard() {
   const due = srsStore.getDueCards();
   updateSrsCounter();
   $("btnOpPrev").disabled = true;
-  $("btnOpStepNext").disabled = true;
 
   if (!due.length) {
     state.activeSrsCard = null;
@@ -1585,10 +1987,19 @@ function bindSettingsControls() {
     });
   }
 
-  $("btnSaveProfile").addEventListener("click", () => {
-    state.settings.chessUsername = $("setChessUsername").value.trim();
+  $("btnSaveProfile").addEventListener("click", async () => {
+    const newNick = $("setChessUsername").value.trim();
+    state.settings.chessUsername = newNick;
     saveSettings();
-    showToast("Профиль сохранён");
+    $("chessComGamesList").innerHTML = "";
+    if (!newNick) {
+      showToast("Профиль сохранён");
+      return;
+    }
+    showToast("Профиль сохранён — проверяю последнюю партию...");
+    switchTab("review");
+    setReviewSubscreen("board");
+    await initReviewStartup();
   });
 
   $("setTheme").addEventListener("change", (e) => {
@@ -1715,6 +2126,11 @@ async function refreshModuleStatus() {
 function bindKeyboardShortcuts() {
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      if (state.openMoreMenuId) {
+        e.preventDefault();
+        closeAllMoreMenus();
+        return;
+      }
       if (isImportModalOpen()) {
         e.preventDefault();
         closeImportModal();

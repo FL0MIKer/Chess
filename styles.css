@@ -284,13 +284,14 @@ button, input, select, textarea {
    ========================================================================== */
 
 .coach-bar {
-  height: var(--coach-height);
-  min-height: var(--coach-height);
-  max-height: var(--coach-height);
+  height: auto;
+  min-height: 76px;
+  max-height: 148px;
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
   gap: 9px;
+  transition: max-height 0.2s ease;
 }
 
 .coach-avatar {
@@ -307,7 +308,8 @@ button, input, select, textarea {
   position: relative;
   flex: 1;
   min-width: 0;
-  height: 100%;
+  height: auto;
+  max-height: 148px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1821,17 +1823,17 @@ button, input, select, textarea {
   #view-openings {
     --shared-board-size: min(
       calc(100vw - 16px),
-      calc(100dvh - var(--topbar-height) - var(--nav-height) - env(safe-area-inset-bottom, 0px) - var(--strip-height) - var(--coach-height) - var(--engine-line-height) - var(--eval-bar-height) - var(--dock-height) - 44px)
+      calc(100dvh - var(--topbar-height) - var(--nav-height) - env(safe-area-inset-bottom, 0px) - var(--strip-height) - 148px - var(--engine-line-height) - var(--eval-bar-height) - var(--dock-height) - 44px)
     );
   }
 
-  /* Coach bubble expands to occupy all free vertical space above the board stack */
+  /* Adaptive compact coach bubble: fits short text neatly, grows smoothly up to 148px */
   #view-review .coach-bar,
   #view-openings .coach-bar {
-    flex: 1 1 0%;
-    min-height: 88px;
+    flex: 0 0 auto;
     height: auto;
-    max-height: none;
+    min-height: 76px;
+    max-height: 148px;
   }
 
   #view-review .coach-bubble,
@@ -2560,5 +2562,325 @@ button, input, select, textarea {
     min-width: 54px;
     padding: 0 6px;
     font-size: 13px;
+  }
+}
+
+
+/* ==========================================================================
+   v26: Auto-Load Indicator, Empty State, Report Progress & ⋮ Popover Menu
+   ========================================================================== */
+
+.loading-banner {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  z-index: 28;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.24);
+  animation: toastFadeIn 0.18s ease-out;
+}
+
+.loading-banner[hidden] {
+  display: none;
+}
+
+.loading-banner-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.loading-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  flex-shrink: 0;
+  animation: spin360 0.75s linear infinite;
+}
+
+.loading-spinner-sm {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+}
+
+.progress-indeterminate {
+  width: 42%;
+  animation: indeterminatePulse 1.15s ease-in-out infinite;
+}
+
+@keyframes spin360 {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes indeterminatePulse {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+/* Smooth reveal when a freshly loaded game lands on the board */
+@keyframes gameDataReveal {
+  0% {
+    opacity: 0.45;
+    transform: scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.game-loaded-reveal {
+  animation: gameDataReveal 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Board frame wrapper for empty-state overlay */
+.board-frame {
+  position: relative;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+@media (max-width: 859px) {
+  .board-frame {
+    width: var(--shared-board-size);
+    height: var(--shared-board-size);
+    flex-shrink: 0;
+  }
+}
+
+.empty-board-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  background: rgba(30, 28, 26, 0.62);
+  backdrop-filter: blur(2px);
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  animation: panelOverlayEnter 0.2s ease-out;
+}
+
+.empty-board-overlay[hidden] {
+  display: none;
+}
+
+.empty-board-card {
+  width: 100%;
+  max-width: 280px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 18px 16px;
+  text-align: center;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.empty-board-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+}
+
+.empty-board-card h3 {
+  margin: 2px 0 0;
+  font-size: 15.5px;
+  font-weight: 800;
+}
+
+.empty-board-card p {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+/* Report inline analysis progress (replaces duplicate Анализ button) */
+.report-title-col {
+  min-width: 0;
+}
+
+.report-progress {
+  margin: -4px 0 12px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.report-progress[hidden] {
+  display: none;
+}
+
+.report-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 5px;
+}
+
+/* Three-dots (⋮) button & popover menu */
+.more-menu-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.dock-btn.dock-more-btn {
+  min-width: 38px;
+  width: 38px;
+  padding: 0;
+  gap: 0;
+  flex-shrink: 0;
+}
+
+.more-menu-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) translateY(6px) scale(0.96);
+  min-width: 196px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 5px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.34);
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease-out, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.more-menu-popover[hidden] {
+  display: none;
+}
+
+.more-menu-popover.is-open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0) scale(1);
+}
+
+.more-menu-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  border-radius: 8px;
+  padding: 9px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  transition: background 0.1s ease;
+}
+
+.more-menu-item:hover:not(:disabled) {
+  background: var(--surface-alt);
+}
+
+.more-menu-item:active:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.more-menu-item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.more-menu-item svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+/* Slightly roomier dock buttons now that Поворот is inside ⋮ */
+@media (max-width: 859px) {
+  .dock-btn {
+    min-width: 50px;
+    padding: 3px 5px;
+    font-size: 9.5px;
+  }
+
+  .dock-btn.dock-more-btn {
+    min-width: 36px;
+    width: 36px;
+    padding: 0;
+  }
+
+  .dock-btn.dock-step-btn {
+    min-width: 38px;
+    width: 38px;
+  }
+
+  /* Keep popover safely inside viewport on narrow phones */
+  .more-menu-popover {
+    left: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+
+  .more-menu-popover.is-open {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (max-width: 359px) {
+  .dock-btn {
+    min-width: 44px;
+    padding: 2px 3px;
+    font-size: 8.5px;
+  }
+
+  .dock-btn.dock-more-btn,
+  .dock-btn.dock-step-btn {
+    min-width: 32px;
+    width: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-spinner,
+  .progress-indeterminate,
+  .game-loaded-reveal {
+    animation: none !important;
+  }
+  .more-menu-popover {
+    transition: none !important;
   }
 }

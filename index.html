@@ -29,6 +29,17 @@
           </div>
         </div>
 
+        <!-- Floating Game Loading Indicator (Chess.com auto-load / import) -->
+        <div id="gameLoadingBanner" class="loading-banner" hidden>
+          <div class="loading-banner-row">
+            <span class="loading-spinner" aria-hidden="true"></span>
+            <span id="gameLoadingText">Загружаю последнюю партию...</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill progress-indeterminate"></div>
+          </div>
+        </div>
+
         <div class="workspace-grid">
           <!-- Subscreen 1 (Mobile: "Доска" locked 100dvh) / Left Column (PC) -->
           <div class="board-column">
@@ -60,7 +71,7 @@
                   <span id="coachEvalPill" class="eval-pill">0.00</span>
                 </div>
                 <p id="coachText" class="coach-text">
-                  Нажми «Импорт», чтобы подтянуть последние партии с Chess.com, или открой «Отчёт» и запусти анализ демо-партии.
+                  Укажи никнейм Chess.com в «Настройках» или импортируй партию через меню ⋮.
                 </p>
               </div>
             </div>
@@ -69,20 +80,35 @@
             <button id="engineLineBar" class="engine-line-bar" type="button" title="Нажми, чтобы проиграть вариант на доске" disabled>
               <span id="engineLineTag" class="engine-line-tag">Лучшее</span>
               <span id="engineLineEval" class="engine-line-eval">—</span>
-              <span id="engineLineMoves" class="engine-line-moves">Запусти анализ в «Отчёте»</span>
+              <span id="engineLineMoves" class="engine-line-moves">Загрузи партию для авто-анализа</span>
               <span class="engine-line-play" aria-hidden="true">▶</span>
             </button>
 
             <!-- Horizontal Eval Bar + Board Stage (constrained via min(...) on mobile) -->
-            <div class="board-stage">
+            <div id="reviewBoardStage" class="board-stage">
               <div id="evalBarWrap" class="eval-bar-wrap" title="Шкала оценки позиции">
                 <div id="evalBarWhite" class="eval-bar-white" style="width: 50%"></div>
                 <span id="evalBarLabel" class="eval-bar-label on-white">0.0</span>
               </div>
-              <div id="reviewBoard" class="chess-board" aria-label="Шахматная доска"></div>
+              <div class="board-frame">
+                <div id="reviewBoard" class="chess-board" aria-label="Шахматная доска"></div>
+                <div id="reviewEmptyState" class="empty-board-overlay" hidden>
+                  <div class="empty-board-card">
+                    <div class="empty-board-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M5 20h14"/>
+                        <path d="M7 17h10l-1.2-6.5L19 7l-3.5-2.5L12 7 8.5 4.5 5 7l3.2 3.5L7 17z"/>
+                      </svg>
+                    </div>
+                    <h3>Нет загруженной партии</h3>
+                    <p>Укажи свой ник Chess.com для автозагрузки последней игры или вставь PGN вручную.</p>
+                    <button id="btnEmptyImport" class="btn-primary-3d btn-sm" type="button">Импорт / Указать ник</button>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <!-- Fixed Bottom Action Dock (Объяснить / Вариант / Поворот + < > Далее) -->
+            <!-- Fixed Bottom Action Dock (Объяснить / Вариант / ⋮ + < > Далее) -->
             <div class="controls-bar action-dock">
               <div class="dock-actions">
                 <button id="btnAskAi" class="dock-btn" title="Объяснить ход с ИИ" disabled>
@@ -97,12 +123,37 @@
                   </svg>
                   <span>Вариант</span>
                 </button>
-                <button id="btnFlip" class="dock-btn" title="Перевернуть доску (F)">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/>
-                  </svg>
-                  <span>Поворот</span>
-                </button>
+                <div class="more-menu-wrap">
+                  <button id="btnReviewMore" class="dock-btn dock-more-btn" type="button" title="Ещё действия" aria-label="Дополнительные действия" aria-haspopup="menu" aria-expanded="false">
+                    <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true">
+                      <circle cx="12" cy="5" r="2"/>
+                      <circle cx="12" cy="12" r="2"/>
+                      <circle cx="12" cy="19" r="2"/>
+                    </svg>
+                  </button>
+                  <div id="reviewMoreMenu" class="more-menu-popover" role="menu" hidden>
+                    <button id="menuRevFlip" class="more-menu-item" type="button" role="menuitem">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg>
+                      <span>Повернуть доску</span>
+                    </button>
+                    <button id="menuRevImport" class="more-menu-item" type="button" role="menuitem">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                      <span>Импорт партии</span>
+                    </button>
+                    <button id="menuRevReanalyze" class="more-menu-item" type="button" role="menuitem">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>
+                      <span>Переанализировать</span>
+                    </button>
+                    <button id="menuRevFirst" class="more-menu-item" type="button" role="menuitem">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+                      <span>В начало партии</span>
+                    </button>
+                    <button id="menuRevCopyPgn" class="more-menu-item" type="button" role="menuitem">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                      <span>Скопировать PGN</span>
+                    </button>
+                  </div>
+                </div>
               </div>
               <div class="dock-nav-group">
                 <button id="btnStepPrev" class="dock-btn dock-step-btn" title="Предыдущий ход (←)" aria-label="На 1 полуход назад">
@@ -127,15 +178,23 @@
             <div class="report-scroll-area">
               <div class="card report-card">
                 <div class="card-head">
-                  <div>
-                    <h2 id="gameMatchTitle">Демо-партия</h2>
-                    <p id="gameMetaText" class="muted-text">Итальянская партия • Нажми «Анализ»</p>
+                  <div class="report-title-col">
+                    <h2 id="gameMatchTitle">Нет партии</h2>
+                    <p id="gameMetaText" class="muted-text">Укажи ник Chess.com или импортируй PGN</p>
                   </div>
                   <div class="inline-row">
                     <button id="btnReportImport" class="btn-icon-pill" title="Импорт партии">Импорт</button>
-                    <button id="btnRunAnalysis" class="btn-primary-3d btn-sm">
-                      Анализ
-                    </button>
+                  </div>
+                </div>
+
+                <!-- Compact inline analysis progress inside Report card -->
+                <div id="reportAnalysisProgress" class="report-progress" hidden>
+                  <div class="report-progress-row">
+                    <span class="loading-spinner loading-spinner-sm" aria-hidden="true"></span>
+                    <span id="reportAnalysisText">Анализ: 0%</span>
+                  </div>
+                  <div class="progress-track">
+                    <div id="reportAnalysisBar" class="progress-fill" style="width: 0%"></div>
                   </div>
                 </div>
 
@@ -232,7 +291,7 @@
               <div id="openingBoard" class="chess-board" aria-label="Доска тренажёра дебютов"></div>
             </div>
 
-            <!-- Fixed Bottom Opening Dock (Подсказка / Сначала / Поворот + < > Далее) -->
+            <!-- Fixed Bottom Opening Dock (Подсказка / Назад / ⋮ + Далее) -->
             <div class="controls-bar action-dock">
               <div class="dock-actions">
                 <button id="btnOpeningHint" class="dock-btn" title="Показать подсказку" disabled>
@@ -241,30 +300,32 @@
                   </svg>
                   <span>Подсказка</span>
                 </button>
-                <button id="btnOpReset" class="dock-btn" title="Сбросить линию">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
-                  </svg>
-                  <span>Сначала</span>
-                </button>
-                <button id="btnOpFlip" class="dock-btn" title="Перевернуть доску">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/>
-                  </svg>
-                  <span>Поворот</span>
-                </button>
-              </div>
-              <div class="dock-nav-group">
-                <button id="btnOpPrev" class="dock-btn dock-step-btn" title="Предыдущий шаг" aria-label="На 1 полуход назад">
+                <button id="btnOpPrev" class="dock-btn dock-step-btn" title="Предыдущий шаг" aria-label="Назад">
                   <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                     <polyline points="15 18 9 12 15 6"/>
                   </svg>
                 </button>
-                <button id="btnOpStepNext" class="dock-btn dock-step-btn" title="Следующий шаг" aria-label="На 1 полуход вперёд">
-                  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="9 18 15 12 9 6"/>
-                  </svg>
-                </button>
+                <div class="more-menu-wrap">
+                  <button id="btnOpeningMore" class="dock-btn dock-more-btn" type="button" title="Ещё действия" aria-label="Дополнительные действия" aria-haspopup="menu" aria-expanded="false">
+                    <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true">
+                      <circle cx="12" cy="5" r="2"/>
+                      <circle cx="12" cy="12" r="2"/>
+                      <circle cx="12" cy="19" r="2"/>
+                    </svg>
+                  </button>
+                  <div id="openingMoreMenu" class="more-menu-popover" role="menu" hidden>
+                    <button id="menuOpFlip" class="more-menu-item" type="button" role="menuitem">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/></svg>
+                      <span>Повернуть доску</span>
+                    </button>
+                    <button id="menuOpReset" class="more-menu-item" type="button" role="menuitem">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                      <span>Начать заново</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="dock-nav-group">
                 <button id="btnOpNext" class="btn-primary-3d btn-next-main">
                   Далее
                 </button>
