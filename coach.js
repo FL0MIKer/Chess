@@ -33,6 +33,35 @@ export function clearCoachModelCache() {
   modelListCache.clear();
 }
 
+/**
+ * Strip raw Markdown syntax (`Qe7`, **bold**, *italic*, headings, bullets) into clean plain text.
+ */
+export function stripMarkdown(rawText) {
+  if (!rawText) return "";
+  let s = String(rawText);
+  // Unwrap fenced code blocks
+  s = s.replace(/```[a-zA-Z0-9_-]*\r?\n?([\s\S]*?)```/g, "$1");
+  // Unwrap inline code backticks (`Qe7` -> Qe7)
+  s = s.replace(/`+([^`]*)`+/g, "$1");
+  // Convert Markdown links [label](url) -> label
+  s = s.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+  // Strip Markdown headings at start of lines
+  s = s.replace(/^\s{0,3}#{1,6}\s+/gm, "");
+  // Unwrap bold & italic wrappers (***text***, **text**, __text__, *text*, _text_)
+  s = s.replace(/\*\*\*([\s\S]*?)\*\*\*/g, "$1");
+  s = s.replace(/\*\*([\s\S]*?)\*\*/g, "$1");
+  s = s.replace(/__([\s\S]*?)__/g, "$1");
+  s = s.replace(/(^|[^\w*])\*([^*\n]+)\*(?!\*)/g, "$1$2");
+  s = s.replace(/(^|[^\w_])_([^_\n]+)_(?!_)/g, "$1$2");
+  // Strip list markers at start of lines
+  s = s.replace(/^\s*[-*•]\s+/gm, "");
+  // Remove any stray leftover backticks or double asterisks
+  s = s.replace(/`+/g, "").replace(/\*\*/g, "");
+  // Normalize whitespace
+  s = s.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  return s;
+}
+
 const CLASS_LABELS_RU = {
   brilliant:  "Блестящий ход",
   great:      "Замечательный ход",
@@ -1081,7 +1110,7 @@ export async function askGeminiCoach(moveData, settings, { signal = null } = {})
   const pvPunish = pvPunishList.slice(0, 5).join(" ");
 
   const prompt = [
-    "Ты шахматный тренер. Объясни ОДИН ход игрока живо и понятно на русском языке (строго 2–3 коротких предложения, без воды и без выдуманных ходов).",
+    "Ты шахматный тренер. Объясни ОДИН ход игрока живо и понятно на русском языке (строго 2–3 коротких предложения, простым текстом без Markdown, звёздочек и обратных кавычек, без воды и без выдуманных ходов).",
     "Опирайся ТОЛЬКО на факты от Stockfish ниже (ходы приведены в стандартной нотации SAN):",
     `- Позиция после хода (FEN): ${moveData.fen}`,
     `- Кто ходил: ${sideRu}`,
@@ -1163,11 +1192,12 @@ export async function askGeminiCoach(moveData, settings, { signal = null } = {})
         }
 
         const parts = data?.candidates?.[0]?.content?.parts || [];
-        const text = parts
+        const rawText = parts
           .filter((p) => !p.thought && p.text)
           .map((p) => p.text)
           .join("\n")
           .trim();
+        const text = stripMarkdown(rawText);
 
         if (text) {
           return { text, model };

@@ -6,11 +6,11 @@
 import { loadChessJs } from "./lib/chess-loader.js";
 import { ChessBoardUI, getBadgeMeta, formatSanHtml, escapeHtml } from "./board.js";
 import { engine, cpToWinPercent, formatEval } from "./engine.js";
-import { buildOfflineCoachComment, askGeminiCoach, clearCoachModelCache } from "./coach.js";
+import { buildOfflineCoachComment, askGeminiCoach, clearCoachModelCache, stripMarkdown } from "./coach.js";
 import { STARTER_OPENINGS, srsStore } from "./openings.js";
 import { sound } from "./sound.js";
 
-const APP_VERSION = "v24";
+const APP_VERSION = "v25";
 const SETTINGS_KEY = "chesslab_settings_v1";
 const DEMO_PGN = `[Event "Demo Game"]
 [White "Player_W"]
@@ -696,6 +696,12 @@ function updateEngineLineBar(moveData) {
     .join(" ");
 }
 
+function setCoachBubbleText(el, text) {
+  if (!el) return;
+  el.textContent = stripMarkdown(text);
+  el.scrollTop = 0;
+}
+
 function updateCoachBubble(moveData) {
   const badgeEl = $("coachMoveBadge");
   const prevFen = state.currentPly > 0 ? state.positions[state.currentPly - 1]?.fen : null;
@@ -707,9 +713,7 @@ function updateCoachBubble(moveData) {
   badgeEl.innerHTML = meta.svg;
 
   $("coachHeadline").innerHTML = offline.headlineHtml || escapeHtml(offline.headline);
-  const coachTextEl = $("coachText");
-  coachTextEl.textContent = moveData.aiExplanation || offline.text;
-  coachTextEl.scrollTop = 0;
+  setCoachBubbleText($("coachText"), moveData.aiExplanation || offline.text);
 
   updateEngineLineBar(moveData);
 
@@ -995,11 +999,9 @@ function bindReviewControls() {
     try {
       const res = await askGeminiCoach(cur, state.settings, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      cur.aiExplanation = res.text;
+      cur.aiExplanation = stripMarkdown(res.text);
       if (state.positions[state.currentPly] === cur) {
-        const textEl = $("coachText");
-        textEl.textContent = res.text;
-        textEl.scrollTop = 0;
+        setCoachBubbleText($("coachText"), cur.aiExplanation);
       }
       showToast(`Объяснил ${res.model}`);
     } catch (err) {

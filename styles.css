@@ -1805,7 +1805,7 @@ button, input, select, textarea {
     display: none;
   }
 
-  /* Board Subscreens (Review & Openings) — strictly 100% height, overflow hidden */
+  /* Board Subscreens (Review & Openings) — strictly 100% height, pixel-matched board Y-level */
   .board-column {
     flex: 1;
     min-height: 0;
@@ -1813,58 +1813,78 @@ button, input, select, textarea {
     overflow: hidden;
     padding: 6px 8px;
     gap: 6px;
-    justify-content: space-between;
+    justify-content: flex-start;
   }
 
-  /* Constrained Review board via min(...) with compact 40px topbar & 106px coach bar */
-  #view-review {
-    --board-size: min(
+  /* Identical board size on both Review and Openings so horizontal slide has 0px vertical jump */
+  #view-review,
+  #view-openings {
+    --shared-board-size: min(
       calc(100vw - 16px),
       calc(100dvh - var(--topbar-height) - var(--nav-height) - env(safe-area-inset-bottom, 0px) - var(--strip-height) - var(--coach-height) - var(--engine-line-height) - var(--eval-bar-height) - var(--dock-height) - 44px)
     );
   }
 
+  /* Coach bubble expands to occupy all free vertical space above the board stack */
+  #view-review .coach-bar,
+  #view-openings .coach-bar {
+    flex: 1 1 0%;
+    min-height: 88px;
+    height: auto;
+    max-height: none;
+  }
+
+  #view-review .coach-bubble,
+  #view-openings .coach-bubble {
+    padding: 9px 12px;
+  }
+
+  #view-review .coach-text,
+  #view-openings .coach-text {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  /* Bottom-pinned board stack in Review (engineLineBar + evalBar + board + dock) */
+  #view-review .engine-line-bar {
+    margin-top: auto;
+    flex-shrink: 0;
+  }
+
   #view-review .board-stage {
-    flex: 1;
-    min-height: 0;
+    flex: 0 0 auto;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-end;
     gap: 5px;
   }
 
   #view-review .eval-bar-wrap {
-    width: var(--board-size);
+    width: var(--shared-board-size);
     height: var(--eval-bar-height);
     flex-shrink: 0;
   }
 
   #reviewBoard {
-    width: var(--board-size);
-    height: var(--board-size);
+    width: var(--shared-board-size);
+    height: var(--shared-board-size);
     flex-shrink: 0;
   }
 
-  /* Constrained Openings board via min(...) */
-  #view-openings {
-    --opening-board-size: min(
-      calc(100vw - 16px),
-      calc(100dvh - var(--topbar-height) - var(--nav-height) - env(safe-area-inset-bottom, 0px) - var(--coach-height) - var(--strip-height) - var(--dock-height) - 34px)
-    );
-  }
-
+  /* Bottom-pinned board stack in Openings (exact same bottom offset & size as Review) */
   #view-openings .board-stage-single {
-    flex: 1;
-    min-height: 0;
+    flex: 0 0 auto;
+    margin-top: auto;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-end;
   }
 
   #openingBoard {
-    width: var(--opening-board-size);
-    height: var(--opening-board-size);
+    width: var(--shared-board-size);
+    height: var(--shared-board-size);
     flex-shrink: 0;
   }
 
@@ -2437,7 +2457,7 @@ button, input, select, textarea {
 
 
 /* ==========================================================================
-   Bottom Action Dock v24: Compact < > Step Arrows + Reduced "Далее"
+   Bottom Action Dock v25: Crisp 38-42px < > Step Arrows + flex: 1 "Далее"
    ========================================================================== */
 
 .controls-bar.action-dock {
@@ -2450,7 +2470,7 @@ button, input, select, textarea {
   align-items: center;
   gap: 5px;
   height: 100%;
-  flex: 0 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
 }
 
@@ -2463,9 +2483,9 @@ button, input, select, textarea {
 }
 
 .dock-nav-group .btn-next-main {
-  flex: 0 0 auto;
-  min-width: 96px;
-  padding: 0 16px;
+  flex: 1 1 0%;
+  min-width: 78px;
+  padding: 0 12px;
   font-size: 15px;
 }
 
@@ -2479,8 +2499,8 @@ button, input, select, textarea {
   }
 
   .dock-btn {
-    min-width: 46px;
-    padding: 3px 4px;
+    min-width: 45px;
+    padding: 3px 3px;
     font-size: 9px;
     gap: 2px;
   }
@@ -2491,26 +2511,25 @@ button, input, select, textarea {
   }
 
   .dock-nav-group {
-    flex: 1;
+    flex: 1 1 0%;
     gap: 4px;
     justify-content: flex-end;
   }
 
   .dock-btn.dock-step-btn {
-    min-width: 34px;
-    width: 34px;
+    min-width: 38px;
+    width: 38px;
     padding: 0;
   }
 
   .dock-btn.dock-step-btn svg {
-    width: 18px;
-    height: 18px;
+    width: 19px;
+    height: 19px;
   }
 
   .dock-nav-group .btn-next-main {
-    flex: 1;
-    min-width: 66px;
-    max-width: 108px;
+    flex: 1 1 0%;
+    min-width: 64px;
     padding: 0 8px;
     font-size: 14px;
   }
@@ -2527,18 +2546,18 @@ button, input, select, textarea {
   }
 
   .dock-btn {
-    min-width: 42px;
-    padding: 2px 3px;
+    min-width: 41px;
+    padding: 2px 2px;
     font-size: 8.5px;
   }
 
   .dock-btn.dock-step-btn {
-    min-width: 30px;
-    width: 30px;
+    min-width: 32px;
+    width: 32px;
   }
 
   .dock-nav-group .btn-next-main {
-    min-width: 56px;
+    min-width: 54px;
     padding: 0 6px;
     font-size: 13px;
   }

@@ -193,7 +193,14 @@
       <section id="view-openings" class="tab-view" data-subscreen="board" aria-label="Тренажёр дебютов и ловушек">
         <div class="workspace-grid">
           <div class="board-column">
-            <!-- Fixed-height Opening Coach Bar (no buttons inside) -->
+            <!-- Mode Switcher at top (aligns with Move Strip in Review) -->
+            <div class="segmented-control opening-modes">
+              <button class="seg-btn active" data-opening-mode="study">Разбор идеи</button>
+              <button class="seg-btn" data-opening-mode="drill">Проверка</button>
+              <button class="seg-btn" data-opening-mode="srs">Повтор ошибок <span id="srsDueCount" class="srs-pill">0</span></button>
+            </div>
+
+            <!-- Opening Coach Bar (expands to fill space above board on mobile) -->
             <div class="coach-bar">
               <div class="coach-avatar" title="Тренер дебютов">
                 <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true">
@@ -218,13 +225,6 @@
                   В режиме «Разбор идеи» пролистай ходы с объяснениями, а в режиме «Проверка» найди верные ходы сам.
                 </p>
               </div>
-            </div>
-
-            <!-- Mode Switcher -->
-            <div class="segmented-control opening-modes">
-              <button class="seg-btn active" data-opening-mode="study">Разбор идеи</button>
-              <button class="seg-btn" data-opening-mode="drill">Проверка</button>
-              <button class="seg-btn" data-opening-mode="srs">Повтор ошибок <span id="srsDueCount" class="srs-pill">0</span></button>
             </div>
 
             <!-- Unified Board (constrained via min(...) on mobile) -->
