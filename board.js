@@ -241,7 +241,7 @@ export class ChessBoardUI {
     this.setOrientation(this.orientation === "w" ? "b" : "w");
   }
 
-  setPosition({ fen, lastMove = null, badge = null, endBadges = [], arrows = [], checkSquare = null, matedSquare = null, animate = true }) {
+  setPosition({ fen, lastMove = null, badge = null, endBadges = [], arrows = [], checkSquare = null, matedSquare = null, animate = true, animDurationMs = null }) {
     this._cancelDrag();
     if (fen) this.fen = fen;
     this.lastMove = lastMove;
@@ -252,7 +252,7 @@ export class ChessBoardUI {
     this.matedSquare = matedSquare;
     this.selectedSquare = null;
     this.legalTargets = [];
-    this.render({ animate });
+    this.render({ animate, animDurationMs });
   }
 
   _parseFenBoard(fen) {
@@ -370,7 +370,7 @@ export class ChessBoardUI {
     return { el, img, piece: pieceCode, animTimer: null };
   }
 
-  render({ animate = true } = {}) {
+  render({ animate = true, animDurationMs = null } = {}) {
     const nextPieces = this._parseFenBoard(this.fen);
 
     // 1. Update squares (classes, coordinates, legal hints) WITHOUT touching innerHTML
@@ -439,10 +439,10 @@ export class ChessBoardUI {
       return;
     }
 
-    this._syncPieces(nextPieces, { animate });
+    this._syncPieces(nextPieces, { animate, animDurationMs });
   }
 
-  _syncPieces(nextPieces, { animate = true } = {}) {
+  _syncPieces(nextPieces, { animate = true, animDurationMs = null } = {}) {
     const orientationChanged = this._orientationDirty;
     this._orientationDirty = false;
 
@@ -546,6 +546,15 @@ export class ChessBoardUI {
 
     this._skipNextAnim = false;
 
+    const effectiveDurMs = Number.isFinite(animDurationMs) && animDurationMs > 0 ? Math.round(animDurationMs) : null;
+    if (effectiveDurMs !== null) {
+      this.piecesLayer.style.setProperty("--piece-move-ms", `${effectiveDurMs}ms`);
+      this.piecesLayer.classList.toggle("fast-playback", effectiveDurMs < 110);
+    } else {
+      this.piecesLayer.style.removeProperty("--piece-move-ms");
+      this.piecesLayer.classList.remove("fast-playback");
+    }
+
     if (!shouldAnimate) {
       this.piecesLayer.classList.add("no-anim");
     }
@@ -557,6 +566,8 @@ export class ChessBoardUI {
       if (node.animTimer) clearTimeout(node.animTimer);
       node.el.remove();
     }
+
+    const movingCleanupMs = Math.max(40, (effectiveDurMs ?? 170) + 20);
 
     // Slide matched pieces to their destination squares
     for (const { oldEntry, newEntry } of matchedMoves) {
@@ -573,7 +584,7 @@ export class ChessBoardUI {
         node.animTimer = setTimeout(() => {
           node.el.classList.remove("piece-moving");
           node.animTimer = null;
-        }, 190);
+        }, movingCleanupMs);
       } else {
         node.el.classList.remove("piece-moving");
       }

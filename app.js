@@ -10,7 +10,7 @@ import { buildOfflineCoachComment, askGeminiCoach, clearCoachModelCache, stripMa
 import { STARTER_OPENINGS, srsStore } from "./openings.js";
 import { sound } from "./sound.js";
 
-const APP_VERSION = "v26";
+const APP_VERSION = "v27";
 const SETTINGS_KEY = "chesslab_settings_v1";
 const LAST_GAME_CACHE_KEY = "chesslab_last_game_v1";
 
@@ -45,6 +45,8 @@ const state = {
   analysisRunning: false,
   pendingAnalysis: false,
   linePreviewTimer: null,
+  fastForwardTimer: null,
+  fastForwardTargetPly: null,
   aiAbortController: null,
   aiRequestPending: false,
   openMoreMenuId: null,
@@ -212,6 +214,7 @@ function clearTabTransitions() {
 
 function switchTab(tab) {
   closeAllMoreMenus();
+  stopFastForward();
   if (state.activeTab === tab || !(tab in TAB_ORDER)) return;
 
   const prevTab = state.activeTab;
@@ -400,6 +403,7 @@ function triggerBoardRevealAnimation() {
 }
 
 function renderEmptyReviewState() {
+  stopFastForward();
   stopLinePreview();
   cancelAiRequest();
   state.positions = [];
@@ -563,6 +567,7 @@ function loadPgnIntoReview(pgnText, fallbackMeta = {}, options = {}) {
     animateReveal = true,
   } = options;
 
+  stopFastForward();
   stopLinePreview();
   const chess = new state.Chess();
   try {
@@ -726,8 +731,115 @@ function updateReviewNavButtons() {
   if (copyItem) copyItem.disabled = !state.currentPgn;
 }
 
-function goToPly(ply, playAudio = true, { force = false } = {}) {
+function stopFastForward() {
+  if (state.fastForwardTimer) {
+    clearTimeout(state.fastForwardTimer);
+    state.fastForwardTimer = null;
+  }
+  state.fastForwardTargetPly = null;
+}
+
+function renderFastForwardFrame(ply, { animate = true, animDurationMs = null } = {}) {
+  const cur = state.positions[ply];
+  if (!cur) return;
+  state.currentPly = ply;
+  state.reviewBoard.setPosition({
+    fen: cur.fen,
+    lastMove: cur.from ? { from: cur.from, to: cur.to } : null,
+    badge: null,
+    endBadges: [],
+    arrows: [],
+    checkSquare: null,
+    matedSquare: null,
+    animate,
+    animDurationMs,
+  });
+  highlightActiveMoveChip();
+}
+
+function computeFastForwardStepMs(stepCount) {
+  if (stepCount <= 2) return 80;
+  if (stepCount === 3) return 76;
+  if (stepCount === 4) return 72;
+  if (stepCount === 5) return 68;
+  if (stepCount === 6) return 65;
+  // Long jumps (7..16 plies): accelerate down to 35-45ms so total playback <= ~650ms
+  return Math.max(35, Math.min(45, Math.round(520 / stepCount)));
+}
+
+function animateToPly(targetPly) {
   if (!state.positions.length) return;
+  const clamped = Math.max(0, Math.min(state.positions.length - 1, targetPly));
+  const delta = clamped - state.currentPly;
+
+  if (delta <= 1) {
+    goToPly(clamped, true);
+    return;
+  }
+
+  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduceMotion) {
+    goToPly(clamped, true);
+    return;
+  }
+
+  stopFastForward();
+  stopLinePreview();
+  cancelAiRequest();
+
+  let startPly = state.currentPly;
+  let snapped = false;
+  if (delta > 16) {
+    // Jump instantly to targetPly - 12 and smoothly fast-forward the last 12 plies
+    startPly = clamped - 12;
+    snapped = true;
+    renderFastForwardFrame(startPly, { animate: false });
+  }
+
+  const remainingSteps = clamped - startPly;
+  const stepMs = computeFastForwardStepMs(remainingSteps);
+  const slideDurMs = Math.max(30, Math.round(stepMs * 0.92));
+
+  state.fastForwardTargetPly = clamped;
+  let nextPly = startPly + 1;
+
+  const runStep = () => {
+    // Abort if cancelled or target changed
+    if (state.fastForwardTargetPly !== clamped) return;
+
+    if (nextPly >= clamped) {
+      // Final target ply: play one clear sound and update coach bubble, eval bar, chart & badges
+      const landingDurMs = Math.min(115, stepMs + 28);
+      goToPly(clamped, true, { force: true, animate: true, animDurationMs: landingDurMs });
+      return;
+    }
+
+    renderFastForwardFrame(nextPly, { animate: true, animDurationMs: slideDurMs });
+    nextPly++;
+    state.fastForwardTimer = setTimeout(runStep, stepMs);
+  };
+
+  if (snapped) {
+    // Let browser commit the snapped position before smoothly sliding the remaining 12 plies
+    state.fastForwardTimer = setTimeout(runStep, 18);
+  } else {
+    runStep();
+  }
+}
+
+function handlePrimaryNextClick() {
+  if (state.fastForwardTimer && state.fastForwardTargetPly !== null) {
+    const snapTarget = state.fastForwardTargetPly;
+    stopFastForward();
+    goToPly(snapTarget, true, { force: true, animate: false });
+    return;
+  }
+  animateToPly(findNextKeyMomentPly());
+}
+
+function goToPly(ply, playAudio = true, { force = false, animate = true, animDurationMs = null } = {}) {
+  if (!state.positions.length) return;
+  stopFastForward();
   const clamped = Math.max(0, Math.min(state.positions.length - 1, ply));
   if (!force && clamped === state.currentPly) return;
 
@@ -783,6 +895,8 @@ function goToPly(ply, playAudio = true, { force = false } = {}) {
     arrows,
     checkSquare,
     matedSquare,
+    animate,
+    animDurationMs,
   });
 
   if (playAudio && clamped > 0) {
@@ -1224,6 +1338,7 @@ function stopLinePreview() {
 }
 
 function playPunishmentLine() {
+  stopFastForward();
   stopLinePreview();
   const cur = state.positions[state.currentPly];
   const line = getDisplayEngineLine(cur);
@@ -1386,7 +1501,7 @@ function bindMoreMenus() {
 function bindReviewControls() {
   $("btnStepPrev").addEventListener("click", () => goToPly(state.currentPly - 1, true));
   $("btnStepNext").addEventListener("click", () => goToPly(state.currentPly + 1, true));
-  $("btnNextPrimary").addEventListener("click", () => goToPly(findNextKeyMomentPly(), true));
+  $("btnNextPrimary").addEventListener("click", () => handlePrimaryNextClick());
   $("btnEmptyImport").addEventListener("click", openImportModal);
   $("btnShowLine").addEventListener("click", () => playPunishmentLine());
   $("engineLineBar").addEventListener("click", () => playPunishmentLine());

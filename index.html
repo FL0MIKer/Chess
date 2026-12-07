@@ -108,21 +108,9 @@
               </div>
             </div>
 
-            <!-- Fixed Bottom Action Dock (Объяснить / Вариант / ⋮ + < > Далее) -->
+            <!-- Fixed Bottom Action Dock (⋮ / Объяснить / Вариант + < > Далее) -->
             <div class="controls-bar action-dock">
               <div class="dock-actions">
-                <button id="btnAskAi" class="dock-btn" title="Объяснить ход с ИИ" disabled>
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/>
-                  </svg>
-                  <span id="btnAskAiLabel">Объяснить</span>
-                </button>
-                <button id="btnShowLine" class="dock-btn" title="Показать вариант / лучший ход" disabled>
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><polygon points="10 8 15 11 10 14 10 8" fill="currentColor" stroke="none"/>
-                  </svg>
-                  <span>Вариант</span>
-                </button>
                 <div class="more-menu-wrap">
                   <button id="btnReviewMore" class="dock-btn dock-more-btn" type="button" title="Ещё действия" aria-label="Дополнительные действия" aria-haspopup="menu" aria-expanded="false">
                     <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true">
@@ -154,6 +142,18 @@
                     </button>
                   </div>
                 </div>
+                <button id="btnAskAi" class="dock-btn" title="Объяснить ход с ИИ" disabled>
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/>
+                  </svg>
+                  <span id="btnAskAiLabel">Объяснить</span>
+                </button>
+                <button id="btnShowLine" class="dock-btn" title="Показать вариант / лучший ход" disabled>
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><polygon points="10 8 15 11 10 14 10 8" fill="currentColor" stroke="none"/>
+                  </svg>
+                  <span>Вариант</span>
+                </button>
               </div>
               <div class="dock-nav-group">
                 <button id="btnStepPrev" class="dock-btn dock-step-btn" title="Предыдущий ход (←)" aria-label="На 1 полуход назад">
@@ -291,20 +291,9 @@
               <div id="openingBoard" class="chess-board" aria-label="Доска тренажёра дебютов"></div>
             </div>
 
-            <!-- Fixed Bottom Opening Dock (Подсказка / Назад / ⋮ + Далее) -->
+            <!-- Fixed Bottom Opening Dock (⋮ / Подсказка / < + Далее) -->
             <div class="controls-bar action-dock">
               <div class="dock-actions">
-                <button id="btnOpeningHint" class="dock-btn" title="Показать подсказку" disabled>
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/>
-                  </svg>
-                  <span>Подсказка</span>
-                </button>
-                <button id="btnOpPrev" class="dock-btn dock-step-btn" title="Предыдущий шаг" aria-label="Назад">
-                  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="15 18 9 12 15 6"/>
-                  </svg>
-                </button>
                 <div class="more-menu-wrap">
                   <button id="btnOpeningMore" class="dock-btn dock-more-btn" type="button" title="Ещё действия" aria-label="Дополнительные действия" aria-haspopup="menu" aria-expanded="false">
                     <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true">
@@ -324,6 +313,17 @@
                     </button>
                   </div>
                 </div>
+                <button id="btnOpeningHint" class="dock-btn" title="Показать подсказку" disabled>
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/>
+                  </svg>
+                  <span>Подсказка</span>
+                </button>
+                <button id="btnOpPrev" class="dock-btn dock-step-btn" title="Предыдущий шаг" aria-label="Назад">
+                  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="15 18 9 12 15 6"/>
+                  </svg>
+                </button>
               </div>
               <div class="dock-nav-group">
                 <button id="btnOpNext" class="btn-primary-3d btn-next-main">

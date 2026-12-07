@@ -787,7 +787,7 @@ button, input, select, textarea {
   align-items: center;
   justify-content: center;
   will-change: transform;
-  transition: transform 0.17s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform var(--piece-move-ms, 170ms) cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 2;
 }
 
@@ -798,6 +798,15 @@ button, input, select, textarea {
 .piece-node.piece-moving .piece-img {
   transform: scale(1.12);
   transition: transform 0.08s ease-out;
+}
+
+.pieces-layer.fast-playback .piece-node {
+  transition: transform var(--piece-move-ms, 55ms) linear;
+}
+
+.pieces-layer.fast-playback .piece-node.piece-moving .piece-img {
+  transform: scale(1.04);
+  transition: transform 0.03s linear;
 }
 
 .pieces-layer.no-anim .piece-node,
@@ -1821,9 +1830,10 @@ button, input, select, textarea {
   /* Identical board size on both Review and Openings so horizontal slide has 0px vertical jump */
   #view-review,
   #view-openings {
+    --board-bottom-air: 12px;
     --shared-board-size: min(
       calc(100vw - 16px),
-      calc(100dvh - var(--topbar-height) - var(--nav-height) - env(safe-area-inset-bottom, 0px) - var(--strip-height) - 148px - var(--engine-line-height) - var(--eval-bar-height) - var(--dock-height) - 44px)
+      calc(100dvh - var(--topbar-height) - var(--nav-height) - env(safe-area-inset-bottom, 0px) - var(--strip-height) - 148px - var(--engine-line-height) - var(--eval-bar-height) - var(--dock-height) - var(--board-bottom-air) - 44px)
     );
   }
 
@@ -1860,6 +1870,7 @@ button, input, select, textarea {
     align-items: center;
     justify-content: flex-end;
     gap: 5px;
+    margin-bottom: var(--board-bottom-air);
   }
 
   #view-review .eval-bar-wrap {
@@ -1878,6 +1889,7 @@ button, input, select, textarea {
   #view-openings .board-stage-single {
     flex: 0 0 auto;
     margin-top: auto;
+    margin-bottom: var(--board-bottom-air);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2767,8 +2779,10 @@ button, input, select, textarea {
 .more-menu-popover {
   position: absolute;
   bottom: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%) translateY(6px) scale(0.96);
+  left: 0;
+  right: auto;
+  transform-origin: bottom left;
+  transform: translateY(6px) scale(0.96);
   min-width: 196px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -2791,7 +2805,7 @@ button, input, select, textarea {
 .more-menu-popover.is-open {
   opacity: 1;
   pointer-events: auto;
-  transform: translateX(-50%) translateY(0) scale(1);
+  transform: translateY(0) scale(1);
 }
 
 .more-menu-item {
